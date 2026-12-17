@@ -1,0 +1,43 @@
+name: Node Version Check
+
+# Fails when the Dockerfile, .nvmrc, package.json engines.node and the CI test
+# matrix disagree about the supported Node versions (#879). See
+# docs/node-version-policy.md.
+on:
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - '.nvmrc'
+      - 'package.json'
+      - '.github/workflows/ci.yml'
+      - 'scripts/check-node-versions.mjs'
+      - '.github/workflows/node-versions.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'Dockerfile'
+      - '.nvmrc'
+      - 'package.json'
+      - '.github/workflows/ci.yml'
+      - 'scripts/check-node-versions.mjs'
+      - '.github/workflows/node-versions.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node-versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check Dockerfile, .nvmrc, engines and CI matrix agree
+        run: node scripts/check-node-versions.mjs

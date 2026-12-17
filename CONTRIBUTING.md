@@ -137,6 +137,10 @@ To also run the integration test suite:
 - **Unit Testing**: Add comprehensive unit tests under `tests/` covering domain logic, error conditions, and edge cases.
 - **Error Handling**: Use structured `ApiErrorCode` and sanitize sensitive error information.
 
+### Dependency License Policy
+
+`scripts/check-licenses.mjs` reads `package-lock.json`, walks every production dependency, and fails when a license is denied or not on the allow list in `.license-policy.json`. The report is uploaded as an artifact from the `licenses` job in CI. Run it locally with `npm run check:licenses`; update `.license-policy.json` only with a reviewed reason when a new permissive license is needed.
+
 ### Dependency Audit Policy
 
 The `Dependency Audit` workflow (`.github/workflows/audit.yml`) runs `npm audit` in two modes:
@@ -151,6 +155,10 @@ Every workflow declares `permissions: contents: read` at the top level. A job th
 ---
 
 ## Code Conventions
+
+### Contract Event Changes
+
+When the stream contract adds or changes an event, follow the guide in [docs/contract-event-changes.md](docs/contract-event-changes.md). It lists the decoder, apply, schema, fixture and documentation steps, explains why unknown events are skipped silently, and shows the tests to run.
 
 ### Import Ordering
 

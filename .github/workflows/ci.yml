@@ -102,6 +102,30 @@ jobs:
 
       - run: npm run depcheck
 
+  # Lists production dependency licenses and fails when one is denied or
+  # missing from the allow list in .license-policy.json. Reads package-lock.json
+  # only, so no install is needed. The full report is uploaded as an artifact.
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check production dependency licenses
+        run: node scripts/check-licenses.mjs --report license-report.json --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload license report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-license-report
+          path: license-report.json
+          if-no-files-found: error
+          retention-days: 14
+
   migration-check:
     name: migration-check (Postgres ${{ matrix.postgres-version }})
     runs-on: ubuntu-latest
