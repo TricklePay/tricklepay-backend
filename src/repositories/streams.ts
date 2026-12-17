@@ -27,6 +27,8 @@ export interface UpsertStreamInput {
   cancelled: boolean;
   ledger: number;
   eventId?: string;
+  chainCreatedAt?: bigint | null;
+  reference?: Uint8Array | null;
 }
 
 // A stream at creation: the `created` event carries every field, with
@@ -42,6 +44,8 @@ export interface InsertStreamInput {
   cliffTime: bigint;
   ledger: number;
   eventId: string;
+  chainCreatedAt?: bigint | null;
+  reference?: Uint8Array | null;
 }
 
 export interface WithdrawalInput {
@@ -221,8 +225,13 @@ export async function upsertStream(input: UpsertStreamInput, tx: Prisma.Transact
       createdLedger: input.ledger,
       updatedLedger: input.ledger,
       lastEventId: input.eventId,
+      ...(input.chainCreatedAt !== undefined ? { chainCreatedAt: input.chainCreatedAt } : {}),
+      ...(input.reference !== undefined
+        ? { reference: input.reference ? Buffer.from(input.reference) : null }
+        : {}),
     },
     update: {
+      recipient: input.recipient,
       totalAmount,
       withdrawn,
       startTime: input.startTime,
@@ -231,6 +240,10 @@ export async function upsertStream(input: UpsertStreamInput, tx: Prisma.Transact
       cancelled: input.cancelled,
       updatedLedger: input.ledger,
       lastEventId: input.eventId,
+      ...(input.chainCreatedAt !== undefined ? { chainCreatedAt: input.chainCreatedAt } : {}),
+      ...(input.reference !== undefined
+        ? { reference: input.reference ? Buffer.from(input.reference) : null }
+        : {}),
     },
   });
   });
@@ -258,6 +271,10 @@ export async function insertStream(input: InsertStreamInput, tx: Prisma.Transact
         createdLedger: input.ledger,
         updatedLedger: input.ledger,
         lastEventId: input.eventId,
+        ...(input.chainCreatedAt !== undefined ? { chainCreatedAt: input.chainCreatedAt } : {}),
+        ...(input.reference !== undefined
+          ? { reference: input.reference ? Buffer.from(input.reference) : null }
+          : {}),
       },
     ],
     skipDuplicates: true,

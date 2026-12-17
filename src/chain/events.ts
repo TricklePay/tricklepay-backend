@@ -36,8 +36,8 @@ export interface CreatedEvent extends BaseEvent {
   startTime: bigint;
   endTime: bigint;
   cliffTime: bigint;
-  createdAt: bigint;
-  reference: Uint8Array;
+  chainCreatedAt: bigint | null;
+  reference: Uint8Array | null;
 }
 
 export interface WithdrawnEvent extends BaseEvent {
@@ -137,6 +137,9 @@ export function requireBoolean(data: Record<string, unknown>, field: string): bo
   if (typeof value !== "boolean") {
     throw new InvalidEventError(`field "${field}" is missing or invalid`);
   }
+  if (value.length > 64) {
+    throw new InvalidEventError(`field "${field}" exceeds 64 bytes: ${value.length}`);
+  }
   return value;
 }
 
@@ -213,8 +216,10 @@ export function decodeEvent(event: rpc.Api.EventResponse): StreamEvent | null {
         const startTime = requireBigInt(data, "start_time");
         const endTime = requireBigInt(data, "end_time");
         const cliffTime = requireBigInt(data, "cliff_time");
-        const createdAt = requireBigInt(data, "created_at");
-        const reference = requireBytes(data, "reference");
+        const chainCreatedAt =
+          data.created_at !== undefined ? requireBigInt(data, "created_at") : null;
+        const reference =
+          data.reference !== undefined ? requireBytes(data, "reference") : null;
         return {
           kind: "created",
           ...base,
@@ -226,7 +231,7 @@ export function decodeEvent(event: rpc.Api.EventResponse): StreamEvent | null {
           startTime,
           endTime,
           cliffTime,
-          createdAt,
+          chainCreatedAt,
           reference,
         };
       }
@@ -235,7 +240,8 @@ export function decodeEvent(event: rpc.Api.EventResponse): StreamEvent | null {
         const amount = requireBigInt(data, "amount");
         validateAmount(amount, "amount");
         const streamId = requireBigInt(data, "id");
-        const destination = requireString(data, "destination");
+        const destination =
+          data.destination !== undefined ? requireString(data, "destination") : recipient;
         return {
           kind: "withdrawn",
           ...base,

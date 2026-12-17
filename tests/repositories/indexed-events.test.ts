@@ -27,8 +27,8 @@ describe("indexedEventFromDecoded", () => {
       startTime: 10n,
       endTime: 20n,
       cliffTime: 15n,
-      createdAt: 10n,
-      reference: new Uint8Array(),
+      chainCreatedAt: 10n,
+      reference: Uint8Array.from([1, 2, 3]),
     };
 
     expect(indexedEventFromDecoded(event)).toEqual({
@@ -39,6 +39,7 @@ describe("indexedEventFromDecoded", () => {
       txHash: "0xabc",
       sender: "Gsender",
       recipient: "Grecipient",
+      destination: null,
       token: "CADDR",
       totalAmount: 99n,
       amount: null,
@@ -61,11 +62,12 @@ describe("indexedEventFromDecoded", () => {
       streamId: 8n,
       recipient: "Grecipient",
       amount: 11n,
-      destination: "Grecipient",
+      destination: "Gdestination",
     };
 
     expect(indexedEventFromDecoded(withdrawnEvent)).toMatchObject({
       eventId: "0000000000000000002",
+      destination: "Gdestination",
       kind: "withdrawn",
       streamId: "8",
       totalAmount: null,
@@ -92,6 +94,7 @@ describe("recordIndexedEvent", () => {
       txHash: "0xdup",
       sender: "Gsender",
       recipient: "Grecipient",
+      destination: null,
       token: "CADDR",
       totalAmount: "5" as any,
       amount: null,
@@ -135,6 +138,7 @@ describe("recordIndexedEvent idempotency (#222)", () => {
       txHash: "0xabc",
       sender: "Gsender",
       recipient: "Grecipient",
+      destination: null,
       token: "CADDR",
       totalAmount: "5" as any,
       amount: null,

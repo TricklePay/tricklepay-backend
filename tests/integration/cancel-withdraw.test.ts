@@ -89,8 +89,8 @@ function createdEvent(): StreamEvent {
     startTime: START_TIME,
     endTime: END_TIME,
     cliffTime: CLIFF_TIME,
-    createdAt: START_TIME,
-    reference: new Uint8Array(),
+    chainCreatedAt: null,
+    reference: null,
   };
 }
 

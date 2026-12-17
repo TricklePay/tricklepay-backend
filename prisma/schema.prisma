@@ -37,9 +37,12 @@ model Stream {
   // Ledger alone is too coarse to tell two events in one ledger apart, so this
   // is what a delta update guards on. Null only on rows stored before this
   // column existed, which a delta update treats as "nothing applied yet".
-  lastEventId   String?
-  reference     Bytes?
-  createdAt     DateTime @default(now())
+  lastEventId    String?
+  // On-chain creation timestamp in Unix seconds (from contract `created_at`).
+  chainCreatedAt BigInt?
+  // Optional 0..64-byte external reference attached at stream creation.
+  reference      Bytes?
+  createdAt      DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
   @@index([sender, streamId(sort: Desc)])
@@ -54,7 +57,7 @@ model Stream {
 model IndexedEvent {
   // The RPC's `TOID-index` event id, unique per event on chain and ordered chronologically.
   eventId         String   @id
-  // Event kind: "created", "withdrawn", or "cancelled".
+  // Event kind: "created", "withdrawn", "cancelled", "topped_up", or "recipient_transferred".
   kind            String
   // Stream id as a string to avoid bigint serialization dependencies.
   streamId        String
@@ -64,6 +67,7 @@ model IndexedEvent {
   txHash          String
   sender          String?
   recipient       String?
+  destination     String?
   token           String?
   // Initial stream deposit amount in smallest token units (e.g. stroops/base units); present on `created` events.
   totalAmount     Decimal? @db.Decimal(40, 0)

@@ -345,8 +345,8 @@ describe("Poller", () => {
         startTime: 0n,
         endTime: 100n,
         cliffTime: 0n,
-        createdAt: 0n,
-        reference: new Uint8Array(),
+        chainCreatedAt: null,
+        reference: null,
       };
     });
 

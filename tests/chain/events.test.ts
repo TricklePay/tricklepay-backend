@@ -52,8 +52,8 @@ describe("decodeEvent", () => {
       startTime: 1735689600n,
       endTime: 1767225600n,
       cliffTime: 1740000000n,
-      createdAt: 1762161262n,
-      reference: Uint8Array.from(Buffer.from("invoice-42")),
+      chainCreatedAt: null,
+      reference: null,
       id: "0241050272077447168-0000000001",
       ledger: 56123890,
       closedAt: 1762161262n, // 2025-11-03T09:14:22Z
@@ -161,6 +161,7 @@ describe("decodeEvent", () => {
     // value map for the id, token, amount and schedule. Nothing is dropped, and
     // nothing extra leaks in.
     expect(Object.keys(decodeEvent(page.events[CREATED]) ?? {}).sort()).toEqual([
+      "chainCreatedAt",
       "cliffTime",
       "closedAt",
       "createdAt",

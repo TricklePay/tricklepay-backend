@@ -29,6 +29,7 @@ export interface IndexedEventRecord {
   txHash: string;
   sender: string | null;
   recipient: string | null;
+  destination: string | null;
   token: string | null;
   totalAmount: DecimalField | null;
   amount: DecimalField | null;
@@ -114,6 +115,7 @@ export function indexedEventFromDecoded(event: StreamEvent): IndexedEventRecord 
     txHash: event.txHash,
     sender: "sender" in event ? event.sender : null,
     recipient: "recipient" in event ? event.recipient : "newRecipient" in event ? event.newRecipient : null,
+    destination: "destination" in event ? event.destination : null,
     token: "token" in event ? event.token : null,
     totalAmount: "totalAmount" in event ? event.totalAmount : "newTotalAmount" in event ? event.newTotalAmount : null,
     amount: "amount" in event ? event.amount : "addedAmount" in event ? event.addedAmount : null,

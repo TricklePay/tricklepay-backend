@@ -55,6 +55,8 @@ const eventHandlers: {
       cliffTime: event.cliffTime,
       ledger: event.ledger,
       eventId: event.id,
+      ...(event.chainCreatedAt !== null ? { chainCreatedAt: event.chainCreatedAt } : {}),
+      ...(event.reference !== null ? { reference: event.reference } : {}),
     }, tx),
 
   withdrawn: async (server, contractId, networkPassphrase, event, tx) =>

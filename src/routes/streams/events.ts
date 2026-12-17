@@ -109,6 +109,7 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
           txHash: event.txHash,
           sender: event.sender ?? null,
           recipient: event.recipient ?? null,
+          destination: event.destination ?? null,
           token: event.token ?? null,
           totalAmount: bigIntToStringNullable(event.totalAmount),
           amount: bigIntToStringNullable(event.amount),

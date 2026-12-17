@@ -6,7 +6,6 @@ export type StreamUpdateKind = "created" | "withdrawn" | "cancelled";
 /** Event payload emitted when a stream state transition is persisted. */
 export interface StreamUpdateEvent {
   streamId: bigint;
-  kind: StreamUpdateKind;
   kind: StreamEvent["kind"];
   stream: Stream;
   eventId: string;
