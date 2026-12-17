@@ -27,6 +27,7 @@ Listed alphabetically by file name, ignoring case.
 - [container-image.md](container-image.md): What the two-stage Dockerfile builds, what the runtime image contains, and how the container starts; the base image tag policy; the CI build, health check and vulnerability scan; SBOMs; and the images published to GHCR on release tags.
 - [code-scanning.md](code-scanning.md): CodeQL static analysis for JavaScript and TypeScript, when it runs, and where to view alerts on GitHub.
 - [csv-export-design.md](csv-export-design.md): Design specification for CSV export support on `GET /streams` via `Accept: text/csv` header, covering RFC 4180 compliance, field formatting, content negotiation, and spreadsheet compatibility.
+- [cursor-compatibility.md](cursor-compatibility.md): Why `nextCursor` is opaque, what clients may rely on, how long cursors stay usable, and what an invalid or pre-upgrade cursor returns.
 - [DATABASE.md](DATABASE.md): Supported PostgreSQL versions and compatibility requirements; this is about the database server, whereas [database-schema.md](database-schema.md) documents the tables the application creates.
 - [database-migrations.md](database-migrations.md): Prisma workflow for creating, reviewing, and applying schema migrations.
 - [database-outage-runbook.md](database-outage-runbook.md): Operator checklist for database outage symptoms, relevant metrics, automatic recovery behavior, and actions for unresolved event failures.

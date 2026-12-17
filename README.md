@@ -342,10 +342,10 @@ The `GET /streams` endpoint supports pagination through the following query para
 |-----------|------|---------|---------|-------------|
 | `limit` | integer | 50 | 100 | Maximum number of streams to return per page |
 | `offset` | integer | 0 | 10,000 | Zero-based index of the first stream to return |
-| `cursor` | string | - | - | Opaque cursor from a previous response for stable pagination |
+| `cursor` | string | - | - | [Opaque cursor](docs/cursor-compatibility.md) from a previous response for stable pagination |
 | `includeTotal` | boolean | false | - | When `true`, includes the total count of matching streams |
 
-**Note:** When `cursor` is provided, `offset` is ignored and offset ceiling checks are skipped. Use cursor-based pagination for stable results under concurrent inserts.
+**Note:** When `cursor` is provided, `offset` is ignored and offset ceiling checks are skipped. Use cursor-based pagination for stable results under concurrent inserts. Cursors are opaque and must be passed back verbatim; see [Cursor format and compatibility](docs/cursor-compatibility.md) for their lifetime and what an invalid or pre-upgrade cursor returns.
 
 **Revalidation:** `GET /streams` responses carry a weak `ETag` derived from the response body. Send it back in an `If-None-Match` header to receive `304 Not Modified` with no body when nothing changed, saving bandwidth on repeat polls. The `ETag` changes whenever any returned field changes (streams, `total`, `nextCursor`, or pagination).
 
@@ -814,10 +814,10 @@ The `GET /streams` endpoint supports pagination through the following query para
 |-----------|------|---------|---------|-------------|
 | `limit` | integer | 50 | 100 | Maximum number of streams to return per page |
 | `offset` | integer | 0 | 10,000 | Zero-based index of the first stream to return |
-| `cursor` | string | - | - | Opaque cursor from a previous response for stable pagination |
+| `cursor` | string | - | - | [Opaque cursor](docs/cursor-compatibility.md) from a previous response for stable pagination |
 | `includeTotal` | boolean | false | - | When `true`, includes the total count of matching streams |
 
-**Note:** When `cursor` is provided, `offset` is ignored and offset ceiling checks are skipped. Use cursor-based pagination for stable results under concurrent inserts.
+**Note:** When `cursor` is provided, `offset` is ignored and offset ceiling checks are skipped. Use cursor-based pagination for stable results under concurrent inserts. Cursors are opaque and must be passed back verbatim; see [Cursor format and compatibility](docs/cursor-compatibility.md) for their lifetime and what an invalid or pre-upgrade cursor returns.
 
 **Revalidation:** `GET /streams` responses carry a weak `ETag` derived from the response body. Send it back in an `If-None-Match` header to receive `304 Not Modified` with no body when nothing changed, saving bandwidth on repeat polls. The `ETag` changes whenever any returned field changes (streams, `total`, `nextCursor`, or pagination).
 When `cursor` is provided, `offset` is ignored and the offset ceiling check

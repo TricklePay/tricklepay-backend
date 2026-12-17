@@ -44,3 +44,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CORS handling: `CORS_ORIGIN` now accepts a comma-separated list of allowed origins. Previously only a single origin was supported (#545).
 - Rate limit exemptions: addresses in `RATE_LIMIT_ALLOWLIST` bypass the rate limiter entirely, not just receive higher limits (#584).
 - Error responses: 5xx errors now return a generic `"internal server error"` message instead of exposing internal error details. The full error remains in the server log with the `requestId` for correlation (#74, #215).
+
+### Fixed
+- Server shutdown now ends every open `GET /streams/:id/updates` SSE connection through a `preClose` hook, so `app.close()` resolves promptly with viewers connected instead of waiting for the five-minute idle timeout (#880).
