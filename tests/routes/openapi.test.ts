@@ -8,12 +8,15 @@ import { statusRoutes } from "../../src/routes/status.js";
 
 import { streamRoutes } from "../../src/routes/streams.js";
 
+import { streamUpdateRoutes } from "../../src/routes/stream-updates.js";
+
 import { buildServer } from "../../src/server.js";
 
 async function getSpec() {
   const app = await buildServer();
   await app.register(rootRoutes({ network: "testnet", contractId: "C123" } as any));
   await app.register(streamRoutes);
+  await app.register(streamUpdateRoutes);
   await app.register(statusRoutes);
   await app.ready();
 
