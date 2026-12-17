@@ -85,8 +85,9 @@ export interface RecipientTransferInput {
 // What a write driven by a single event did. `missing` means the stream is not
 // stored, so the delta has nothing to apply to and the caller has to fall back
 // to reading full state; `duplicate` means the event had already been applied
-// and was correctly ignored.
-export type ApplyResult = "applied" | "duplicate" | "missing";
+// and was correctly ignored; `stale` means a newer event has already been
+// applied, so this event is older than the stream mirror.
+export type ApplyResult = "applied" | "duplicate" | "missing" | "stale";
 
 export type SortKey = "streamId" | "endTime" | "totalAmount" | "createdLedger";
 export type SortDirection = "asc" | "desc";
@@ -284,7 +285,7 @@ export async function insertStream(input: InsertStreamInput, tx: Prisma.Transact
     indexedStreams.inc();
     return "applied";
   }
-  return "duplicate";
+  return classifyMiss(input.streamId, input.eventId, tx);
   });
 }
 
@@ -303,7 +304,7 @@ export async function applyWithdrawal(input: WithdrawalInput, tx: Prisma.Transac
   });
 
   if (result.count > 0) return "applied";
-  return classifyMiss(input.streamId, tx);
+  return classifyMiss(input.streamId, input.eventId, tx);
   });
 }
 
@@ -334,7 +335,8 @@ export async function applyCancellation(input: CancellationInput, tx: Prisma.Tra
       },
     });
 
-    return result.count > 0 ? "applied" : "duplicate";
+    if (result.count > 0) return "applied";
+    return classifyMiss(input.streamId, input.eventId, t);
   };
 
   // If already in a tx, just run it. Otherwise start one to guard the read-modify-write.
@@ -360,7 +362,7 @@ export async function applyTopUp(input: TopUpInput, tx: Prisma.TransactionClient
     });
 
     if (result.count > 0) return "applied";
-    return classifyMiss(input.streamId, tx);
+    return classifyMiss(input.streamId, input.eventId, tx);
   });
 }
 
@@ -380,18 +382,29 @@ export async function applyRecipientTransfer(
     });
 
     if (result.count > 0) return "applied";
-    return classifyMiss(input.streamId, tx);
+    return classifyMiss(input.streamId, input.eventId, tx);
   });
 }
 
-// Tells the two reasons a guarded update matched nothing apart: the stream was
-// never stored, or the event had already been applied to it.
-async function classifyMiss(streamId: bigint, tx: Prisma.TransactionClient = prisma): Promise<ApplyResult> {
-  const exists = await tx.stream.findUnique({
+// Tells the reasons a guarded write matched nothing apart: the stream was
+// never stored, the event was already applied, or the stream has already moved
+// on to a newer event. Event ids sort chronologically.
+function classifyMissedEvent(lastEventId: string | null, eventId: string): ApplyResult {
+  if (lastEventId !== null && lastEventId > eventId) return "stale";
+  return "duplicate";
+}
+
+async function classifyMiss(
+  streamId: bigint,
+  eventId: string,
+  tx: Prisma.TransactionClient = prisma,
+): Promise<ApplyResult> {
+  const stored = await tx.stream.findUnique({
     where: { streamId },
-    select: { streamId: true },
+    select: { lastEventId: true },
   });
-  return exists ? "duplicate" : "missing";
+  if (!stored) return "missing";
+  return classifyMissedEvent(stored.lastEventId, eventId);
 }
 
 export async function getStream({ streamId }: { streamId: bigint }): Promise<Stream | null> {

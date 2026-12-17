@@ -74,7 +74,7 @@ export function adminRoutes(config: Config) {
           response: {
             200: {
               type: "object",
-              required: ["attempted", "succeeded", "failed", "dryRun"],
+              required: ["attempted", "succeeded", "skipped", "failed", "dryRun"],
               properties: {
                 attempted: {
                   type: "integer",
@@ -83,6 +83,10 @@ export function adminRoutes(config: Config) {
                 succeeded: {
                   type: "integer",
                   description: "Number of events that replayed successfully.",
+                },
+                skipped: {
+                  type: "integer",
+                  description: "Number of events older than the stream's last applied event that were cleared without reapplying.",
                 },
                 failed: {
                   type: "integer",
@@ -178,6 +182,7 @@ export function adminRoutes(config: Config) {
               requestId: request.id,
               attempted: summary.attempted,
               succeeded: summary.succeeded,
+              skipped: summary.skipped,
               failed: summary.failed,
               dryRun: summary.dryRun,
             },
