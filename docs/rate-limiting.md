@@ -64,6 +64,9 @@ The following endpoints are **never rate limited** to ensure liveness and observ
 
 ## Configuration
 
+All maximum and window values must be positive integers; a zero, negative, or
+non-numeric value fails startup with an error naming the variable.
+
 ### Setting Custom Limits
 
 Add environment variables to your `.env` file or export them:

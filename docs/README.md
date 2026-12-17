@@ -16,8 +16,9 @@ This directory contains technical documentation and operational guides for the T
 
 ## Documents in this directory
 
-Listed alphabetically by file name, ignoring case.
+The architecture overview is listed first; the remaining documents are listed alphabetically by file name, ignoring case.
 
+- [architecture.md](architecture.md): Overview of how the poller, the `Stream` and `IndexedEvent` tables, the in-process event bus, and the HTTP routes fit together, with links to the detailed guides.
 - [adding-metrics.md](adding-metrics.md): Guide to registering a new Prometheus metric (`Counter`, `Gauge`, or `Histogram`) and exposing it from `/metrics`.
 - [api-error-codes.md](api-error-codes.md): Reference for the stable, machine-readable error codes returned in API failures, their response shape, and the log redaction behaviour that prevents sensitive information from reaching clients.
 - [api-versioning.md](api-versioning.md): Stability guarantees, versioning policy, and change-management rules for the HTTP API.
@@ -48,7 +49,7 @@ Listed alphabetically by file name, ignoring case.
 - [load-testing.md](load-testing.md): Guide for running the load test script that seeds 100,000 streams and benchmarks query performance (list, filters, cursor pagination, aggregations) with recorded p95 latencies and advisory thresholds.
 - [local-network.md](local-network.md): Configuration and setup for running the indexer and API against a local Stellar/Soroban development network.
 - [logging.md](logging.md): Pino log structure, severity levels, standard fields, and how request logs are correlated.
-- [multi-contract-design.md](multi-contract-design.md): Design specification for indexing multiple stream contracts simultaneously, covering schema changes, API filters, per-contract cursors, and backward compatibility.
+- [multi-contract-design.md](multi-contract-design.md) — **Proposed**: Design specification for indexing multiple stream contracts simultaneously, covering schema changes, API filters, per-contract cursors, and backward compatibility. Not yet implemented.
 - [node-version-policy.md](node-version-policy.md): States the minimum supported, CI-tested, and production Node versions, and why `.nvmrc` deliberately pins the floor rather than matching the Dockerfile.
 - [openapi-client-generation.md](openapi-client-generation.md): Guide for generating a typed TypeScript client from the `/docs/json` OpenAPI document, and why amount and time fields are decimal strings rather than numbers.
 - [poll-tick-sequence.md](poll-tick-sequence.md): Mermaid sequence diagram of a single poll tick, from fetching a page of events through decoding, applying, recording failures, and saving the new position.
@@ -64,8 +65,8 @@ Listed alphabetically by file name, ignoring case.
 - [shutdown-ordering.md](shutdown-ordering.md): Ordered `SIGTERM`/`SIGINT` shutdown sequence and why each step must complete before the next.
 - [stream-updates.md](stream-updates.md): Server-Sent Events endpoint (`GET /streams/:id/updates`) for real-time stream updates: headers, event payload, limits, timeout, and reconnection guidance.
 - [test-coverage.md](test-coverage.md): How unit test coverage is measured and reported in CI, and the recorded baseline figures.
-- [verification-cli-design.md](verification-cli-design.md): Design specification for the `npm run verify-streams` CLI tool that automates verification of indexed database state against on-chain state, including sampling strategies, output formats, and monitoring integration.
-- [webhook-design.md](webhook-design.md): Design specification for webhook notification system that delivers real-time stream events (created, withdrawn, cancelled) to registered HTTP endpoints with HMAC signatures, automatic retries, and SSRF protection.
+- [verification-cli-design.md](verification-cli-design.md) — **Proposed**: Design specification for the `npm run verify-streams` CLI tool that automates verification of indexed database state against on-chain state, including sampling strategies, output formats, and monitoring integration. Not yet implemented.
+- [webhook-design.md](webhook-design.md) — **Proposed**: Design specification for webhook notification system that delivers real-time stream events (created, withdrawn, cancelled) to registered HTTP endpoints with HMAC signatures, automatic retries, and SSRF protection. Not yet implemented.
 
 ## When to add a new document here
 

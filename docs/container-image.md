@@ -65,7 +65,8 @@ release on the current Alpine base.
 ## CI checks
 
 [`.github/workflows/container.yml`](../.github/workflows/container.yml) runs on
-every pull request and on pushes to `main`. It never pushes an image.
+every pull request and on pushes to `main` (documentation-only changes are
+ignored). It never pushes an image.
 
 - **Build and health check.** Builds the dedicated migration image (`target: migrate`),
   applies migrations against a PostgreSQL service container, builds the runtime API
@@ -74,6 +75,13 @@ every pull request and on pushes to `main`. It never pushes an image.
   runs out of time, the job fails and prints `docker inspect` state and the
   container logs. Startup verifies the public testnet Soroban RPC, so the job
   needs outbound network access to `soroban-testnet.stellar.org`.
+- **arm64 build and health check.**
+  [`.github/workflows/container-arm64.yml`](../.github/workflows/container-arm64.yml)
+  builds both images for `linux/arm64` under QEMU, applies migrations, and waits
+  for the runtime image's `HEALTHCHECK` and `/health` response. It runs on pull
+  requests that touch `Dockerfile` or `package-lock.json`, and weekly on a
+  schedule, sharing the default GitHub Actions BuildKit cache scope with the
+  amd64 jobs.
 - **Vulnerability scan.** See below.
 - **Configuration scan.** See below.
 

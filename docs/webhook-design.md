@@ -1,5 +1,7 @@
 # Webhook Notifications Design
 
+> **Status:** Proposed — not implemented. No webhook code exists in the repository yet.
+
 ## Overview
 
 This design adds webhook support for stream events, enabling integrators (payroll tools, notification services) to receive real-time notifications when streams are created, withdrawn from, or cancelled. This eliminates the need for API polling and provides push-based integration.

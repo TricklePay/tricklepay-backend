@@ -115,7 +115,7 @@ Every other variable in the README table is resolved and validated by `loadConfi
 
 - `DATABASE_URL` and `STREAM_CONTRACT_ID` are required; a missing one aborts startup with `Missing required environment variable: <NAME>`.
 - `STREAM_CONTRACT_ID` must parse as a Soroban contract address, and `SOROBAN_RPC_URL` may only use plain HTTP against a loopback host (see [local-network.md](local-network.md#plain-http-is-only-allowed-for-local-rpc-hosts)).
-- Numeric variables must be non-negative integers; `RATE_LIMIT_MAX` and `RATE_LIMIT_WINDOW_MS` must be greater than zero, and `INDEXER_POLL_INTERVAL_MS` must be at least 1000.
+- Numeric variables must be non-negative integers; every `RATE_LIMIT_*` maximum and window variable must be greater than zero, and `INDEXER_POLL_INTERVAL_MS` must be at least 1000.
 - `ENABLE_DOCS_UI` accepts only explicit boolean spellings (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`); anything else fails startup.
 
 ---
