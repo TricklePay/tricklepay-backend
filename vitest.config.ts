@@ -10,15 +10,20 @@ export default defineConfig({
   test: {
     environment: "node",
     testTimeout: 15000,
-    // Coverage is only collected when `--coverage` is passed (`npm run
-    // test:coverage`, used by CI). No thresholds are enforced yet; the first
-    // CI report is the baseline.
+    // Coverage is collected when `--coverage` is passed (`npm run
+    // test:coverage`, used by CI). Thresholds sit slightly below the current
+    // baseline so deleting tests fails the run without blocking unrelated
+    // changes; raise them as coverage improves (docs/test-coverage.md).
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
       exclude: ["src/generated/**"],
       reporter: ["text", "json-summary", "json", "html"],
       reportsDirectory: "coverage",
+      thresholds: {
+        lines: 82,
+        branches: 73,
+      },
     },
     projects: [
       {

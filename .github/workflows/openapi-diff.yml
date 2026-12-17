@@ -21,12 +21,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout PR branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: pr
 
       - name: Setup Node for PR
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -40,13 +40,13 @@ jobs:
           npm run export:openapi ../pr-openapi.json
 
       - name: Checkout base branch (main)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.base_ref || 'main' }}
           path: base
 
       - name: Setup Node for base
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
@@ -62,7 +62,7 @@ jobs:
           fi
 
       - name: Install oasdiff
-        uses: oasdiff/oasdiff-action/install@v0.0.3
+        uses: oasdiff/oasdiff-action/install@41e652f7ffbf019204e6ee01cec6221bcc3780e6 # v0.0.3
 
       - name: Run oasdiff breaking check
         id: oasdiff

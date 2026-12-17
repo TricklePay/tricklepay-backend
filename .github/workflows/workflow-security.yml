@@ -7,10 +7,12 @@ on:
     paths:
       - '.github/workflows/**'
       - '.zizmor.yml'
+      - 'scripts/check-action-pins.mjs'
   pull_request:
     paths:
       - '.github/workflows/**'
       - '.zizmor.yml'
+      - 'scripts/check-action-pins.mjs'
 
 permissions:
   contents: read
@@ -25,19 +27,24 @@ jobs:
       security-events: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
+      # zizmor runs in SARIF mode, which reports findings but exits 0, so this
+      # explicit check is what fails the job when a tag reference is added.
+      - name: Verify actions are pinned to commit SHAs
+        run: node scripts/check-action-pins.mjs
+
       - name: Run zizmor
-        uses: woodruffw/zizmor-action@v1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           config: .zizmor.yml
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload SARIF report
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
         if: always()
         with:
           sarif_file: results.sarif

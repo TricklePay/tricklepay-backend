@@ -75,6 +75,27 @@ every pull request and on pushes to `main`. It never pushes an image.
   container logs. Startup verifies the public testnet Soroban RPC, so the job
   needs outbound network access to `soroban-testnet.stellar.org`.
 - **Vulnerability scan.** See below.
+- **Configuration scan.** See below.
+
+## Configuration scan
+
+The `config-scan` job runs
+[Trivy](https://trivy.dev) configuration checks (`trivy config`) on the
+`Dockerfile`, `docker-compose.yml` and `.github/workflows/` using the same
+`TRIVY_IMAGE` pin as the vulnerability scan. Each target is scanned separately
+because `trivy config` accepts one target per invocation.
+
+- **Code scanning.** Each scan writes a SARIF report and uploads it to GitHub
+  code scanning under its own category (`trivy-config-dockerfile`,
+  `trivy-config-docker-compose`, `trivy-config-workflows`), so findings appear
+  in **Security → Code scanning alerts**. The scan does not fail the job on
+  findings; triage or dismiss them in code scanning.
+- **Ignore list.** [`.trivyignore.yaml`](../.trivyignore.yaml) lists accepted
+  misconfiguration findings. Every entry needs the rule ID, affected path(s),
+  a `statement` with the reason and a link, and an `expired_at` date at most
+  90 days out. After the expiry Trivy reports the finding again and it must be
+  re-reviewed. Image vulnerabilities use [`.trivyignore`](../.trivyignore)
+  instead.
 
 ## Vulnerability scan
 
