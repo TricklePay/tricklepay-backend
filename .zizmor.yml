@@ -8,6 +8,7 @@ rules:
       - "actions/checkout@v4"
       - "actions/setup-node@v4"
       - "actions/upload-artifact@v4"
+      - "actions/download-artifact@v4"
       - "actions/github-script@v8"
       - "docker/setup-buildx-action@v4"
       - "docker/build-push-action@v7"

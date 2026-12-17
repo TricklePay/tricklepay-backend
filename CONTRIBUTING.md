@@ -148,6 +148,12 @@ The `Dependency Audit` workflow (`.github/workflows/audit.yml`) runs `npm audit`
 
 Every workflow declares `permissions: contents: read` at the top level. A job that needs more (for example, writing a commit status) must request exactly that in its own `permissions` block.
 
+### Documentation-only pull requests
+
+The heavy workflows (`CI`, `Container image` and `CodeQL`) are skipped when a pull request changes only Markdown files (`**/*.md`), files under `docs/`, or issue templates under `.github/ISSUE_TEMPLATE/`. This is controlled with `paths-ignore` on the `push` and `pull_request` triggers so documentation edits do not consume runner time.
+
+A skipped workflow does not report its status checks, which would leave required checks pending. To keep docs-only pull requests mergeable, `.github/workflows/docs-only.yml` runs on every pull request through `pull_request_target` (without checking out pull request code), detects when every changed file is documentation or an issue template, and reports the skipped heavy checks as successful. The list of check names in that workflow duplicates the job names in `ci.yml`, `container.yml` and `codeql.yml`; update it whenever those jobs are renamed or added.
+
 ---
 
 ## Code Conventions

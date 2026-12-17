@@ -44,8 +44,10 @@ away with the runner.
 
 When it fails, the failing step carries an error annotation, and a follow-up job
 opens an issue titled *Canary build failing with the latest dependency
-versions*. Later failures comment on that issue instead of opening another.
-Close it once the breakage is fixed or the offending version is pinned.
+versions*. The issue includes the run link and the packages moved by
+`npm update` on each Node version. Later failures comment on that issue instead
+of opening another. When a later run passes, the same job comments with the
+passing run and closes the tracking issue.
 
 `npm update` stays within the declared ranges, so it does not test new major
 versions; those arrive as individual Dependabot pull requests and are tested by

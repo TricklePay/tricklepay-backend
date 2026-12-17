@@ -3,7 +3,15 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
 
 # Every job only reads the repository. A job that needs more must request it
 # in its own permissions block rather than widening this default.
@@ -29,15 +37,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
           node-version: ${{ matrix.node-version }}
-          cache: npm
-
-      - run: npm ci --ignore-scripts
-
-      - name: Generate Prisma client
-        run: npx prisma generate
 
       - run: npm run typecheck
 
@@ -46,6 +48,10 @@ jobs:
       - run: npm test -- --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/test-results/unit.xml"
 
       - run: npm run build
+
+      - name: Write test summary
+        if: always()
+        run: node scripts/test-summary.mjs "$RUNNER_TEMP/test-results/unit.xml" "Unit test results" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload test results
         if: always()
@@ -91,14 +97,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
           node-version: 22
-          cache: npm
-
-      # depcheck resolves CLI-only dependencies (tsc, tsx, prisma) through
-      # their installed bin entries, so it needs node_modules in place.
-      - run: npm ci --ignore-scripts
+          generate-prisma: false
 
       - run: npm run depcheck
 
@@ -136,12 +138,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
           node-version: 22
-          cache: npm
-
-      - run: npm ci --ignore-scripts
+          generate-prisma: false
 
       # Validate the migration chain against a clean database.  deploy
       # applies every pending migration in order; if any step fails the
@@ -168,6 +168,10 @@ jobs:
           PGPASSWORD=ci createdb -h localhost -U ci tricklepay_shadow
           npx vitest run --project integration --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/test-results/integration.xml"
 
+      - name: Write test summary
+        if: always()
+        run: node scripts/test-summary.mjs "$RUNNER_TEMP/test-results/integration.xml" "Integration test results (Postgres ${{ matrix.postgres-version }})" >> "$GITHUB_STEP_SUMMARY"
+
       # The database's own log is often the only explanation for a flaky
       # integration failure, and it is gone once the service container stops.
       - name: Collect Postgres logs
@@ -193,15 +197,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
           node-version: 22
-          cache: npm
-
-      - run: npm ci --ignore-scripts
-
-      - name: Generate Prisma client
-        run: npx prisma generate
 
       - run: npm run test:coverage
 

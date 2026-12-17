@@ -6,7 +6,15 @@ name: CodeQL
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
   schedule:
     - cron: '0 6 * * 1' # weekly, Monday 06:00 UTC
 
@@ -28,14 +36,10 @@ jobs:
         with:
           languages: javascript-typescript
 
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
           node-version: 22
-          cache: npm
 
-      - run: npm ci --ignore-scripts
-      - name: Generate Prisma client
-        run: npx prisma generate
       - run: npm run build
 
       - uses: github/codeql-action/analyze@v3

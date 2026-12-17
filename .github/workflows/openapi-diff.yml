@@ -25,19 +25,15 @@ jobs:
         with:
           path: pr
 
-      - name: Setup Node for PR
-        uses: actions/setup-node@v4
+      - uses: ./pr/.github/actions/setup
         with:
           node-version: 22
-          cache: npm
           cache-dependency-path: pr/package-lock.json
+          working-directory: pr
 
       - name: Generate PR OpenAPI Document
         working-directory: pr
-        run: |
-          npm ci --ignore-scripts
-          npx prisma generate
-          npm run export:openapi ../pr-openapi.json
+        run: npm run export:openapi ../pr-openapi.json
 
       - name: Checkout base branch (main)
         uses: actions/checkout@v4
@@ -45,16 +41,16 @@ jobs:
           ref: ${{ github.base_ref || 'main' }}
           path: base
 
-      - name: Setup Node for base
-        uses: actions/setup-node@v4
+      - uses: ./pr/.github/actions/setup
         with:
           node-version: 22
+          cache: ""
+          cache-dependency-path: base/package-lock.json
+          working-directory: base
 
       - name: Generate Base OpenAPI Document
         working-directory: base
         run: |
-          npm ci --ignore-scripts
-          npx prisma generate
           if grep -q '"export:openapi"' package.json; then
             npm run export:openapi ../base-openapi.json
           else
