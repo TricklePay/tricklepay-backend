@@ -9,6 +9,14 @@ import {
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
 
+import {
+  InvalidEventError,
+  requireBigInt,
+  requireBoolean,
+  requireString,
+  validateAmount,
+} from "./events.js";
+
 // Authoritative stream state read directly from the contract. The fields mirror
 // the contract's `Stream` struct.
 export interface OnChainStream {

@@ -12,6 +12,7 @@ import {
   parseAmount,
   parseCancelled,
   parseIncludeTotal,
+  parseReferenceFilter,
 } from "../../lib/stream-query.js";
 import { normalizeAddress } from "../../lib/address.js";
 import { nowSeconds } from "../../lib/time.js";
@@ -48,7 +49,7 @@ interface ListStreamsQuery {
   sort?: string;
   sortDirection?: "asc" | "desc";
   fields?: string;
-  format?: "json" | "csv";
+  reference?: string;
 }
 
 export function registerListStreamsRoute(app: FastifyInstance): void {
@@ -167,11 +168,11 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
               description: "Comma-separated list of fields to include in each stream object. Valid fields: id, sender, recipient, token, totalAmount, withdrawn, vested, withdrawable, locked, progress, startTime, endTime, cliffTime, cancelled, status, createdLedger, updatedLedger. Omit to return all fields.",
               examples: ["id,status,withdrawable"],
             },
-            format: {
+            reference: {
               type: "string",
-              enum: ["json", "csv"],
-              description: "Output format. Defaults to json unless Accept: text/csv is sent.",
-              examples: ["csv"],
+              description:
+                "Filter by exact stream reference bytes. Accepts either 0x-prefixed hex (e.g. 0x696e762d31) or UTF-8 text (e.g. inv-1), up to 64 bytes.",
+              examples: ["inv-42", "0x696e762d3432"],
             },
           },
           additionalProperties: false,
@@ -244,6 +245,7 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         cursor?: string;
         minAmount?: bigint;
         maxAmount?: bigint;
+        reference?: Uint8Array;
         sortKey?: "streamId" | "endTime" | "totalAmount" | "createdLedger";
         sortDirection?: "asc" | "desc";
       } = {};
@@ -301,6 +303,20 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid maxAmount (must be non-negative integer)");
       }
       filter.maxAmount = maxAmount ?? undefined;
+
+      if (query.reference !== undefined) {
+        const refBytes = parseReferenceFilter(query.reference);
+        if (refBytes === null) {
+          return sendError(
+            reply,
+            request,
+            400,
+            "VALIDATION_ERROR",
+            "invalid reference (must be non-empty UTF-8 or 0x-prefixed hex, at most 64 bytes)",
+          );
+        }
+        filter.reference = refBytes;
+      }
 
       const includeTotal = parseIncludeTotal(query.includeTotal);
 

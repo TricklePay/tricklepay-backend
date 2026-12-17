@@ -103,6 +103,7 @@ export interface StreamFilter {
   offset?: number;
   minAmount?: bigint;
   maxAmount?: bigint;
+  reference?: Uint8Array;
   sortKey?: SortKey;
   sortDirection?: SortDirection;
 }
@@ -422,6 +423,7 @@ function whereFromFilter(filter: StreamFilter, now?: bigint): Prisma.StreamWhere
   if (filter.sender) where.sender = filter.sender;
   if (filter.recipient) where.recipient = filter.recipient;
   if (filter.token) where.token = filter.token;
+  if (filter.reference !== undefined) where.reference = Buffer.from(filter.reference);
   if (filter.cancelled !== undefined) where.cancelled = filter.cancelled;
 
   if (filter.ids !== undefined) {

@@ -12,7 +12,12 @@ import type { Prisma } from "@prisma/client";
 import { prisma, withQueryTimeout, measureRepositoryCall } from "../db.js";
 import type { StreamEvent } from "../chain/events.js";
 
-export type IndexedEventKind = StreamEvent["kind"];
+export type IndexedEventKind =
+  | "created"
+  | "withdrawn"
+  | "cancelled"
+  | "topped_up"
+  | "recipient_transferred";
 
 export type DecimalField = Prisma.Decimal | bigint | number | string;
 
