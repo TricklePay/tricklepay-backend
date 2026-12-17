@@ -103,6 +103,48 @@ it("keeps account amounts separate for two tokens", async () => {
   query.mockRestore();
 });
 
+it("returns near-maximum account amounts as plain decimal strings", async () => {
+  const query = vi.spyOn(prisma, "$queryRaw").mockResolvedValueOnce([
+    {
+      direction: "incoming",
+      token: "TOKEN_A",
+      count: 3n,
+      totalAmount: new Prisma.Decimal("680564733841876926926749214863536422452"),
+      withdrawn: new Prisma.Decimal("85070591730234615865843651857942052863"),
+      vested: new Prisma.Decimal("170141183460469231731687303715884105726"),
+      withdrawable: new Prisma.Decimal("85070591730234615865843651857942052863"),
+    },
+    {
+      direction: "outgoing",
+      token: "TOKEN_B",
+      count: 2n,
+      totalAmount: new Prisma.Decimal("680564733841876926926749214863536411448"),
+      withdrawn: new Prisma.Decimal("170141183460469231731687303715884100000"),
+      vested: new Prisma.Decimal("340282366920938463463374607431768200000"),
+      withdrawable: new Prisma.Decimal("170141183460469231731687303715884100000"),
+    },
+  ] as never);
+
+  const summary = await getAccountSummary("ACCOUNT", 5000n);
+  expect(summary.incoming.count).toBe(3);
+  expect(summary.incoming.byToken.TOKEN_A).toEqual({
+    totalAmount: "680564733841876926926749214863536422452",
+    total: "680564733841876926926749214863536422452",
+    withdrawn: "85070591730234615865843651857942052863",
+    vested: "170141183460469231731687303715884105726",
+    withdrawable: "85070591730234615865843651857942052863",
+  });
+  expect(summary.outgoing.count).toBe(2);
+  expect(summary.outgoing.byToken.TOKEN_B).toEqual({
+    totalAmount: "680564733841876926926749214863536411448",
+    total: "680564733841876926926749214863536411448",
+    withdrawn: "170141183460469231731687303715884100000",
+    vested: "340282366920938463463374607431768200000",
+    withdrawable: "170141183460469231731687303715884100000",
+  });
+  query.mockRestore();
+});
+
 describe("failed events repository", () => {
   it("records the originating error message and event identity", async () => {
     const upsert = vi.spyOn(prisma.failedEvent, "upsert").mockResolvedValueOnce({} as never);
