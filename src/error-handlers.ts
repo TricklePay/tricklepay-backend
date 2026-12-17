@@ -11,6 +11,7 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 
 import { QueryTimeoutError } from "./db.js";
 import { errorCodeForStatus, redactErrorMessage } from "./error-redaction.js";
+import { sendError } from "./lib/response.js";
 import { REQUEST_ID_HEADER } from "./request-id.js";
 
 const DB_UNAVAILABLE_RETRY_AFTER_SECONDS = "30";
@@ -77,6 +78,7 @@ export function registerErrorHandlers(app: FastifyInstance): void {
       return;
     }
 
+
     if (isDatabaseUnavailableError(err)) {
       request.log.error({ err, requestId: request.id }, "database unavailable");
       void reply.header("Retry-After", DB_UNAVAILABLE_RETRY_AFTER_SECONDS);
@@ -87,6 +89,19 @@ export function registerErrorHandlers(app: FastifyInstance): void {
         "SERVICE_UNAVAILABLE",
         GENERIC_SERVER_ERROR_MESSAGE,
       );
+
+    const isDatabaseError =
+      err instanceof QueryTimeoutError ||
+      (typeof err.message === "string" &&
+        /Can't reach database server|P1001|ECONNREFUSED.*5432|connect ECONNREFUSED/i.test(
+          err.message,
+        ));
+
+    if (isDatabaseError) {
+      request.log.error({ err }, "database unavailable");
+      void reply.header("Retry-After", "30");
+      sendError(reply, request, 503, "SERVICE_UNAVAILABLE", "internal server error");
+
       return;
     }
 
@@ -99,17 +114,26 @@ export function registerErrorHandlers(app: FastifyInstance): void {
       return;
     }
 
+
     const safeMessage =
       typeof err.message === "string" && err.message.trim().length > 0
         ? redactErrorMessage(err.message)
         : GENERIC_SERVER_ERROR_MESSAGE;
 
     sendErrorResponse(request, reply, statusCode, code, safeMessage);
+
+    const message =
+      statusCode >= 500
+        ? "internal server error"
+        : redactErrorMessage(err.message);
+    sendError(reply, request, statusCode, errorCodeForStatus(statusCode), message);
+
   });
 
   // Unmatched routes bypass the error handler, so they get their own handler
   // with the request id attached like every other error response.
   app.setNotFoundHandler((request, reply) => {
+
     if (reply.sent) {
       return;
     }
@@ -120,6 +144,14 @@ export function registerErrorHandlers(app: FastifyInstance): void {
       404,
       errorCodeForStatus(404),
       `Route ${request.method} ${safeUrl} not found`,
+
+    sendError(
+      reply,
+      request,
+      404,
+      errorCodeForStatus(404),
+      `Route ${request.method} ${request.url} not found`,
+
     );
   });
 }

@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 
 import { sendError } from "../../lib/response.js";
 import { ifNoneMatchMatches, weakEtagFromBody } from "../../lib/etag.js";
+import { serializeStreamsCsv, STREAM_CSV_COLUMNS, wantsCsvResponse } from "../../lib/csv.js";
 import { parsePagination } from "../../lib/pagination.js";
 import { mapStreamResponse, parseFields } from "../../lib/stream-view.js";
 import { parseStreamId } from "../../lib/stream-id.js";
@@ -15,7 +16,12 @@ import {
 import { normalizeAddress } from "../../lib/address.js";
 import { nowSeconds } from "../../lib/time.js";
 import { countStreams, decodeCursor, listStreams } from "../../repositories/streams.js";
-import { ERROR_SCHEMA_ID, STREAM_LIST_RESPONSE_SCHEMA_ID } from "../../schema.js";
+import {
+  ERROR_SCHEMA_ID,
+  RATE_LIMITED_RESPONSE_SCHEMA_ID,
+  SERVER_ERROR_RESPONSE_SCHEMA_ID,
+  STREAM_LIST_RESPONSE_SCHEMA_ID,
+} from "../../schema.js";
 
 // Above this offset a scan gets expensive enough that callers should page
 // through results in order or narrow them with filters instead.
@@ -39,7 +45,10 @@ interface ListStreamsQuery {
   cursor?: string;
   minAmount?: string;
   maxAmount?: string;
+  sort?: string;
+  sortDirection?: "asc" | "desc";
   fields?: string;
+  format?: "json" | "csv";
 }
 
 export function registerListStreamsRoute(app: FastifyInstance): void {
@@ -136,10 +145,33 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
               description: "Filter streams with total amount less than or equal to this value (non-negative integer string).",
               examples: ["10000000"],
             },
+            sort: {
+              type: "string",
+              enum: ["streamId", "endTime", "totalAmount", "createdLedger"],
+              description:
+                "Sort key for server-side ordering. streamId (default): descending stream id, " +
+                "endTime: stream end time, totalAmount: total stream amount, createdLedger: ledger where stream was created. " +
+                "Cursors encode the sort key for stable pagination. " +
+                "Performance note: streamId uses existing compound indexes when combined with sender/recipient/token filters. " +
+                "Other sort keys may require full table scans on large datasets without dedicated indexes.",
+              examples: ["endTime"],
+            },
+            sortDirection: {
+              type: "string",
+              enum: ["asc", "desc"],
+              description: "Sort direction. Defaults to desc. Applies to the sort key; streamId tiebreaker follows the same direction.",
+              examples: ["desc"],
+            },
             fields: {
               type: "string",
               description: "Comma-separated list of fields to include in each stream object. Valid fields: id, sender, recipient, token, totalAmount, withdrawn, vested, withdrawable, locked, progress, startTime, endTime, cliffTime, cancelled, status, createdLedger, updatedLedger. Omit to return all fields.",
               examples: ["id,status,withdrawable"],
+            },
+            format: {
+              type: "string",
+              enum: ["json", "csv"],
+              description: "Output format. Defaults to json unless Accept: text/csv is sent.",
+              examples: ["csv"],
             },
           },
           additionalProperties: false,
@@ -148,6 +180,8 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
           200: { $ref: STREAM_LIST_RESPONSE_SCHEMA_ID },
           304: { type: "null" },
           400: { $ref: ERROR_SCHEMA_ID },
+          429: { $ref: RATE_LIMITED_RESPONSE_SCHEMA_ID },
+          500: { $ref: SERVER_ERROR_RESPONSE_SCHEMA_ID },
         },
       },
     },
@@ -156,13 +190,36 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
 
       const { limit, offset } = parsePagination(query);
 
-      let cursor: bigint | undefined;
+      let cursor: string | undefined;
       if (query.cursor !== undefined) {
         const decoded = decodeCursor(query.cursor);
         if (decoded === null) {
           return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid cursor");
         }
-        cursor = decoded;
+        cursor = query.cursor;
+      }
+
+      // Validate and parse sort parameters
+      let sortKey: "streamId" | "endTime" | "totalAmount" | "createdLedger" | undefined;
+      if (query.sort !== undefined) {
+        if (!["streamId", "endTime", "totalAmount", "createdLedger"].includes(query.sort)) {
+          return sendError(
+            reply,
+            request,
+            400,
+            "VALIDATION_ERROR",
+            "sort must be one of: streamId, endTime, totalAmount, createdLedger",
+          );
+        }
+        sortKey = query.sort as "streamId" | "endTime" | "totalAmount" | "createdLedger";
+      }
+
+      let sortDirection: "asc" | "desc" | undefined;
+      if (query.sortDirection !== undefined) {
+        if (!["asc", "desc"].includes(query.sortDirection)) {
+          return sendError(reply, request, 400, "VALIDATION_ERROR", "sortDirection must be asc or desc");
+        }
+        sortDirection = query.sortDirection;
       }
 
       const usingCursor = cursor !== undefined;
@@ -184,9 +241,11 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         token?: string;
         cancelled?: boolean;
         status?: "pending" | "streaming" | "completed" | "cancelled";
-        cursor?: bigint;
+        cursor?: string;
         minAmount?: bigint;
         maxAmount?: bigint;
+        sortKey?: "streamId" | "endTime" | "totalAmount" | "createdLedger";
+        sortDirection?: "asc" | "desc";
       } = {};
       if (query.ids !== undefined) {
         const parts = query.ids.split(",");
@@ -226,6 +285,10 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
 
       filter.cursor = cursor;
       
+      // Set sort parameters
+      filter.sortKey = sortKey;
+      filter.sortDirection = sortDirection;
+      
       // Parse amount filters
       const minAmount = parseAmount(query.minAmount);
       if (query.minAmount !== undefined && minAmount === null) {
@@ -253,18 +316,39 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         );
       }
 
+      const isCsv = wantsCsvResponse(query.format, request.headers.accept);
       const now = nowSeconds();
 
       const [listResult, total] = await Promise.all([
         filter.status
           ? listStreams({ ...filter, limit, offset }, now)
           : listStreams({ ...filter, limit, offset }),
-        includeTotal
+        includeTotal && !isCsv
           ? filter.status ? countStreams(filter, now) : countStreams(filter)
           : Promise.resolve(undefined),
       ]);
 
       reply.header("Cache-Control", "public, max-age=30");
+
+      if (isCsv) {
+        const csvColumns = fields && fields.length > 0 ? fields : STREAM_CSV_COLUMNS;
+        const csvRows = listResult.streams.map((s) => ({
+          ...mapStreamResponse(s, undefined, fields),
+          cancelledAt: s.cancelled ? s.endTime.toString() : null,
+        }));
+        const csv = serializeStreamsCsv(csvRows, csvColumns);
+        const etag = weakEtagFromBody({ csv, columns: csvColumns });
+        reply.header("ETag", etag);
+
+        if (ifNoneMatchMatches(request.headers["if-none-match"], etag)) {
+          return reply.code(304).send();
+        }
+
+        const dateTag = new Date().toISOString().slice(0, 10);
+        reply.header("Content-Type", "text/csv; charset=utf-8");
+        reply.header("Content-Disposition", `attachment; filename="streams-${dateTag}.csv"`);
+        return reply.send(csv);
+      }
 
       // Built once and reused for both the ETag and the returned body so the
       // digest is derived from exactly the bytes the client would receive.

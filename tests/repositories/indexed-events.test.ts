@@ -27,6 +27,8 @@ describe("indexedEventFromDecoded", () => {
       startTime: 10n,
       endTime: 20n,
       cliffTime: 15n,
+      createdAt: 10n,
+      reference: new Uint8Array(),
     };
 
     expect(indexedEventFromDecoded(event)).toEqual({
@@ -59,6 +61,7 @@ describe("indexedEventFromDecoded", () => {
       streamId: 8n,
       recipient: "Grecipient",
       amount: 11n,
+      destination: "Grecipient",
     };
 
     expect(indexedEventFromDecoded(withdrawnEvent)).toMatchObject({

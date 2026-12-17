@@ -35,7 +35,8 @@ For overarching architecture, security models, and cross-repository contribution
 3. **Install Dependencies and Generate Prisma Client:**
 
    ```bash
-   npm install
+   npm ci --ignore-scripts
+   npx prisma generate
    ```
 
 4. **Start Development Stack:**
@@ -79,13 +80,19 @@ For quick local verification before opening a pull request, run the checks scrip
 ./scripts/check.sh
 ```
 
-This runs `npm run typecheck`, `npm test`, and `npm run build` in order, failing immediately on the first error.
+This runs `npm run typecheck`, `npm test`, `npm run build`, and `npm run depcheck` in order, failing immediately on the first error.
+
+To also run the integration test suite:
+
+```bash
+./scripts/check.sh --integration
+```
 
 ### Detailed Check Specifications
 
 #### 1. TypeScript Type Checking (`npm run typecheck`)
 - **What it does**: Runs `tsc --noEmit` on the application source tree (`src/`) and `tsc -p tsconfig.test.json` on the test suite (`tests/`).
-- **Prerequisites**: `npm ci` (or `npm install`) to ensure `node_modules` and the generated Prisma client (`node_modules/@prisma/client`) exist.
+- **Prerequisites**: `npm ci --ignore-scripts` followed by `npx prisma generate`, so `node_modules` and the generated Prisma client (`node_modules/@prisma/client`) exist.
 - **CI**: Executed on every pull request and push to `main` across Node.js 20 and Node.js 22.
 
 #### 2. Unit Tests (`npm test`)
@@ -289,3 +296,12 @@ For broader guidelines on contract interaction, network configurations, and secu
 ## Code of Conduct
 
 Please note that this project adheres to a [Code of Conduct](CODE_OF_CONDUCT.md). By participating in this project, you agree to abide by its terms.
+
+### Prisma Schema Validation & Formatting
+
+CI runs `npx prisma validate` and `npx prisma format --check` on the Prisma schema. Before opening or updating a pull request that touches `prisma/schema.prisma`, verify your schema is valid and formatted:
+
+```bash
+npx prisma validate
+npx prisma format
+npx prisma format --check

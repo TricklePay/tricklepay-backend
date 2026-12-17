@@ -68,7 +68,8 @@ export type ApiErrorCode =
   | "RATE_LIMITED"
   | "SERVICE_UNAVAILABLE"
   | "REQUEST_ERROR"
-  | "INTERNAL_SERVER_ERROR";
+  | "INTERNAL_SERVER_ERROR"
+  | "SERVICE_UNAVAILABLE";
 
 const STATUS_ERROR_CODES: Readonly<Record<number, ApiErrorCode>> = {
   400: "VALIDATION_ERROR",

@@ -89,6 +89,8 @@ function createdEvent(): StreamEvent {
     startTime: START_TIME,
     endTime: END_TIME,
     cliffTime: CLIFF_TIME,
+    createdAt: START_TIME,
+    reference: new Uint8Array(),
   };
 }
 
@@ -102,6 +104,7 @@ function withdrawnEvent(): StreamEvent {
     streamId: STREAM_ID,
     recipient: RECIPIENT,
     amount: PARTIAL_WITHDRAW,
+    destination: RECIPIENT,
   };
 }
 
@@ -129,6 +132,7 @@ function postCancelPartialEvent(): StreamEvent {
     streamId: STREAM_ID,
     recipient: RECIPIENT,
     amount: POST_CANCEL_PARTIAL,
+    destination: RECIPIENT,
   };
 }
 
@@ -143,6 +147,7 @@ function finalWithdrawnEvent(): StreamEvent {
     streamId: STREAM_ID,
     recipient: RECIPIENT,
     amount: POST_CANCEL_FINAL,
+    destination: RECIPIENT,
   };
 }
 

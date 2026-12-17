@@ -7,6 +7,7 @@ export type StreamUpdateKind = "created" | "withdrawn" | "cancelled";
 export interface StreamUpdateEvent {
   streamId: bigint;
   kind: StreamUpdateKind;
+  kind: StreamEvent["kind"];
   stream: Stream;
   eventId: string;
   ledger: number;
