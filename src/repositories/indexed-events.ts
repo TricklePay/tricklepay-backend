@@ -12,7 +12,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma, withQueryTimeout, measureRepositoryCall } from "../db.js";
 import type { StreamEvent } from "../chain/events.js";
 
-export type IndexedEventKind = "created" | "withdrawn" | "cancelled";
+export type IndexedEventKind = StreamEvent["kind"];
 
 export type DecimalField = Prisma.Decimal | bigint | number | string;
 
@@ -108,14 +108,14 @@ export function indexedEventFromDecoded(event: StreamEvent): IndexedEventRecord 
     ledger: event.ledger,
     txHash: event.txHash,
     sender: "sender" in event ? event.sender : null,
-    recipient: "recipient" in event ? event.recipient : null,
+    recipient: "recipient" in event ? event.recipient : "newRecipient" in event ? event.newRecipient : null,
     token: "token" in event ? event.token : null,
-    totalAmount: "totalAmount" in event ? event.totalAmount : null,
-    amount: "amount" in event ? event.amount : null,
+    totalAmount: "totalAmount" in event ? event.totalAmount : "newTotalAmount" in event ? event.newTotalAmount : null,
+    amount: "amount" in event ? event.amount : "addedAmount" in event ? event.addedAmount : null,
     recipientAmount: "recipientAmount" in event ? event.recipientAmount : null,
     senderRefund: "senderRefund" in event ? event.senderRefund : null,
     startTime: "startTime" in event ? event.startTime : null,
-    endTime: "endTime" in event ? event.endTime : null,
+    endTime: "endTime" in event ? event.endTime : "newEndTime" in event ? event.newEndTime : null,
     cliffTime: "cliffTime" in event ? event.cliffTime : null,
     closedAt: event.closedAt,
   };

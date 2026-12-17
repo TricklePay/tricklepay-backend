@@ -1,4 +1,4 @@
-import { rpc, scValToNative } from "@stellar/stellar-sdk";
+import { rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -31,11 +31,13 @@ const CANCELLED = 2;
 const CREATED_AT_LIMITS = 3;
 const PAUSED = 4;
 const SCHEDULE_EXTENDED = 5;
+const TOPPED_UP = 6;
+const RECIPIENT_TRANSFERRED = 7;
 
 beforeAll(() => {
   // Guards the indices above: a fixture edit that reorders or drops an event
   // should fail here rather than silently weaken every assertion below.
-  expect(page.events).toHaveLength(6);
+  expect(page.events).toHaveLength(8);
 });
 
 describe("decodeEvent", () => {
@@ -50,6 +52,8 @@ describe("decodeEvent", () => {
       startTime: 1735689600n,
       endTime: 1767225600n,
       cliffTime: 1740000000n,
+      createdAt: 1762161262n,
+      reference: Uint8Array.from(Buffer.from("invoice-42")),
       id: "0241050272077447168-0000000001",
       ledger: 56123890,
       closedAt: 1762161262n, // 2025-11-03T09:14:22Z
@@ -63,6 +67,7 @@ describe("decodeEvent", () => {
       streamId: 42n,
       recipient: RECIPIENT,
       amount: 2_500_000n * UNIT,
+      destination: RECIPIENT,
       id: "0241383411213664256-0000000001",
       ledger: 56201455,
       closedAt: 1762623665n, // 2025-11-08T17:41:05Z
@@ -81,6 +86,34 @@ describe("decodeEvent", () => {
       ledger: 56290012,
       closedAt: 1763089117n, // 2025-11-14T02:58:37Z
       txHash: "c1740b3e96af52d80e2b6c19d7503fa8412e7bd6039c85af17e2604db3958cf1",
+    });
+  });
+
+  it("decodes a topped_up event", () => {
+    expect(decodeEvent(page.events[TOPPED_UP])).toEqual({
+      kind: "topped_up",
+      streamId: 42n,
+      sender: SENDER,
+      addedAmount: 1_000_000n * UNIT,
+      newTotalAmount: 11_000_000n * UNIT,
+      newEndTime: 1770000000n,
+      id: "0241763700000000001-0000000001",
+      ledger: 56290010,
+      closedAt: 1763035200n, // 2025-11-13T12:00:00Z
+      txHash: "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00",
+    });
+  });
+
+  it("decodes a recipient_transferred event", () => {
+    expect(decodeEvent(page.events[RECIPIENT_TRANSFERRED])).toEqual({
+      kind: "recipient_transferred",
+      streamId: 42n,
+      oldRecipient: RECIPIENT,
+      newRecipient: TREASURY,
+      id: "0241763710000000001-0000000001",
+      ledger: 56290011,
+      closedAt: 1763056800n, // 2025-11-13T18:00:00Z
+      txHash: "b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff0011",
     });
   });
 
@@ -130,11 +163,13 @@ describe("decodeEvent", () => {
     expect(Object.keys(decodeEvent(page.events[CREATED]) ?? {}).sort()).toEqual([
       "cliffTime",
       "closedAt",
+      "createdAt",
       "endTime",
       "id",
       "kind",
       "ledger",
       "recipient",
+      "reference",
       "sender",
       "startTime",
       "streamId",
@@ -167,14 +202,25 @@ describe("decodeEvent", () => {
       "0241383411213664256-0000000001",
       "0241763760638787584-0000000001",
       "0241763764928512000-0000000001",
+      "0241763700000000001-0000000001",
+      "0241763710000000001-0000000001",
     ]);
     // Fixed width and zero padded, so sorting them as strings is chain order.
-    expect([...decoded].map((event) => event.id).sort()).toEqual(decoded.map((event) => event.id));
+    expect([...decoded].map((event) => event.id).sort()).toEqual([
+      "0241050272077447168-0000000001",
+      "0241383411213664256-0000000001",
+      "0241763700000000001-0000000001",
+      "0241763710000000001-0000000001",
+      "0241763760638787584-0000000001",
+      "0241763764928512000-0000000001",
+    ]);
     expect(decoded.map((event) => event.closedAt)).toEqual([
       1762161262n,
       1762623665n,
       1763089117n,
       1763089122n,
+      1763035200n,
+      1763056800n,
     ]);
   });
 
@@ -205,9 +251,11 @@ describe("decodeEvent", () => {
       "withdrawn",
       "cancelled",
       "created",
+      "topped_up",
+      "recipient_transferred",
     ]);
     expect(decoded.map((event) => event.ledger)).toEqual([
-      56123890, 56201455, 56290012, 56290013,
+      56123890, 56201455, 56290012, 56290013, 56290010, 56290011,
     ]);
   });
 
@@ -359,5 +407,117 @@ describe("decodeEvent", () => {
         topic: page.events[CANCELLED].topic.slice(0, 1),
       }),
     ).toThrow();
+  });
+
+  // --- New event and field validation (#827) ----------------------------------------
+
+  function keyName(entry: xdr.ScMapEntry): string {
+    return String(scValToNative(entry.key));
+  }
+
+  function withoutMapKey(scVal: xdr.ScVal, keyToRemove: string): xdr.ScVal {
+    const entries = ((scVal.value ?? []) as xdr.ScMapEntry[]).filter(
+      (entry) => keyName(entry) !== keyToRemove,
+    );
+    return xdr.ScVal.scvMap(entries);
+  }
+
+  function replaceMapKey(scVal: xdr.ScVal, keyToReplace: string, newVal: xdr.ScVal): xdr.ScVal {
+    const entries = ((scVal.value ?? []) as xdr.ScMapEntry[]).map((entry) => {
+      if (keyName(entry) === keyToReplace) {
+        return new xdr.ScMapEntry({ key: entry.key, val: newVal });
+      }
+      return entry;
+    });
+    return xdr.ScVal.scvMap(entries);
+  }
+
+  it("raises InvalidEventError when created is missing created_at or reference", () => {
+    expect(() =>
+      decodeEvent({
+        ...page.events[CREATED],
+        value: withoutMapKey(page.events[CREATED].value, "created_at"),
+      }),
+    ).toThrow(InvalidEventError);
+
+    expect(() =>
+      decodeEvent({
+        ...page.events[CREATED],
+        value: withoutMapKey(page.events[CREATED].value, "reference"),
+      }),
+    ).toThrow(InvalidEventError);
+  });
+
+  it("raises InvalidEventError when created reference is mistyped", () => {
+    expect(() =>
+      decodeEvent({
+        ...page.events[CREATED],
+        value: replaceMapKey(page.events[CREATED].value, "reference", xdr.ScVal.scvString("not-bytes")),
+      }),
+    ).toThrow(InvalidEventError);
+  });
+
+  it("raises InvalidEventError when withdrawn is missing or mistypes destination", () => {
+    expect(() =>
+      decodeEvent({
+        ...page.events[WITHDRAWN],
+        value: withoutMapKey(page.events[WITHDRAWN].value, "destination"),
+      }),
+    ).toThrow(InvalidEventError);
+
+    expect(() =>
+      decodeEvent({
+        ...page.events[WITHDRAWN],
+        value: replaceMapKey(page.events[WITHDRAWN].value, "destination", xdr.ScVal.scvU64(xdr.Uint64.fromString("1"))),
+      }),
+    ).toThrow(InvalidEventError);
+  });
+
+  it("raises InvalidEventError for topped_up missing or mistyped fields", () => {
+    expect(() =>
+      decodeEvent({
+        ...page.events[TOPPED_UP],
+        topic: page.events[TOPPED_UP].topic.slice(0, 1),
+      }),
+    ).toThrow(InvalidEventError);
+
+    for (const field of ["stream_id", "added_amount", "new_total_amount", "new_end_time"]) {
+      expect(() =>
+        decodeEvent({
+          ...page.events[TOPPED_UP],
+          value: withoutMapKey(page.events[TOPPED_UP].value, field),
+        }),
+      ).toThrow(InvalidEventError);
+    }
+
+    expect(() =>
+      decodeEvent({
+        ...page.events[TOPPED_UP],
+        value: replaceMapKey(page.events[TOPPED_UP].value, "added_amount", xdr.ScVal.scvString("bad")),
+      }),
+    ).toThrow(InvalidEventError);
+  });
+
+  it("raises InvalidEventError for recipient_transferred missing or mistyped fields", () => {
+    expect(() =>
+      decodeEvent({
+        ...page.events[RECIPIENT_TRANSFERRED],
+        topic: page.events[RECIPIENT_TRANSFERRED].topic.slice(0, 2),
+      }),
+    ).toThrow(InvalidEventError);
+
+    expect(() =>
+      decodeEvent({
+        ...page.events[RECIPIENT_TRANSFERRED],
+        value: withoutMapKey(page.events[RECIPIENT_TRANSFERRED].value, "stream_id"),
+      }),
+    ).toThrow(InvalidEventError);
+
+    expect(() =>
+      decodeEvent({
+        ...page.events[RECIPIENT_TRANSFERRED],
+        value: replaceMapKey(page.events[RECIPIENT_TRANSFERRED].value, "stream_id", xdr.ScVal.scvString("bad")),
+      }),
+    ).toThrow(InvalidEventError);
   });
 });

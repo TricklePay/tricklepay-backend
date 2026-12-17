@@ -24,16 +24,17 @@ describe("decoder contract interface alignment", () => {
     expect(fixtureContents).toMatch(/Commit:\s+[\w-]+/);
   });
 
+  it("fixture includes the current contract methods", () => {
+    expect(fixtureContents).toContain("fn topup_stream(");
+    expect(fixtureContents).toContain("fn transfer_recipient(");
+    expect(fixtureContents).toContain("fn create_streams(");
+    expect(fixtureContents).toContain("fn withdraw_to(");
+    expect(fixtureContents).toContain("fn remaining_time(");
+  });
+
   it("decoder handles every Created event field from the contract spec", () => {
-    // Contract spec defines Created with:
-    // Topics: sender (Address), recipient (Address)
-    // Value map: id (u64), token (Address), total_amount (i128),
-    //            start_time (u64), end_time (u64), cliff_time (u64)
-    //
-    // The decoder must read all of these fields. Check that the fixture
-    // documents each one and that our type definition includes them.
     const createdSection = fixtureContents.match(
-      /Event: Created[\s\S]*?(?=Event:|$)/
+      /pub struct Created[\s\S]*?(?=#\[soroban_sdk::|$)/
     );
     expect(createdSection).toBeTruthy();
     const created = createdSection![0];
@@ -49,20 +50,13 @@ describe("decoder contract interface alignment", () => {
     expect(created).toContain("start_time");
     expect(created).toContain("end_time");
     expect(created).toContain("cliff_time");
-
-    // All fields are present in the CreatedEvent interface:
-    // sender, recipient, streamId (from id), token, totalAmount (from total_amount),
-    // startTime, endTime, cliffTime
-    // This is verified by TypeScript at compile time, but we document the
-    // expected mapping here.
+    expect(created).toContain("created_at");
+    expect(created).toContain("reference");
   });
 
   it("decoder handles every Withdrawn event field from the contract spec", () => {
-    // Contract spec defines Withdrawn with:
-    // Topics: recipient (Address)
-    // Value map: id (u64), amount (i128)
     const withdrawnSection = fixtureContents.match(
-      /Event: Withdrawn[\s\S]*?(?=Event:|$)/
+      /pub struct Withdrawn[\s\S]*?(?=#\[soroban_sdk::|$)/
     );
     expect(withdrawnSection).toBeTruthy();
     const withdrawn = withdrawnSection![0];
@@ -73,17 +67,12 @@ describe("decoder contract interface alignment", () => {
     // Value map fields
     expect(withdrawn).toContain("id");
     expect(withdrawn).toContain("amount");
-
-    // All fields are present in the WithdrawnEvent interface:
-    // recipient, streamId (from id), amount
+    expect(withdrawn).toContain("destination");
   });
 
   it("decoder handles every Cancelled event field from the contract spec", () => {
-    // Contract spec defines Cancelled with:
-    // Topics: sender (Address)
-    // Value map: id (u64), recipient_amount (i128), sender_refund (i128)
     const cancelledSection = fixtureContents.match(
-      /Event: Cancelled[\s\S]*?(?=Event:|$)/
+      /pub struct Cancelled[\s\S]*?(?=#\[soroban_sdk::|$)/
     );
     expect(cancelledSection).toBeTruthy();
     const cancelled = cancelledSection![0];
@@ -95,9 +84,38 @@ describe("decoder contract interface alignment", () => {
     expect(cancelled).toContain("id");
     expect(cancelled).toContain("recipient_amount");
     expect(cancelled).toContain("sender_refund");
+  });
 
-    // All fields are present in the CancelledEvent interface:
-    // sender, streamId (from id), recipientAmount, senderRefund
+  it("decoder handles every ToppedUp event field from the contract spec", () => {
+    const toppedUpSection = fixtureContents.match(
+      /pub struct ToppedUp[\s\S]*?(?=#\[soroban_sdk::|$)/
+    );
+    expect(toppedUpSection).toBeTruthy();
+    const toppedUp = toppedUpSection![0];
+
+    // Topics
+    expect(toppedUp).toContain("sender");
+
+    // Value map fields
+    expect(toppedUp).toContain("stream_id");
+    expect(toppedUp).toContain("added_amount");
+    expect(toppedUp).toContain("new_total_amount");
+    expect(toppedUp).toContain("new_end_time");
+  });
+
+  it("decoder handles every RecipientTransferred event field from the contract spec", () => {
+    const transferredSection = fixtureContents.match(
+      /pub struct RecipientTransferred[\s\S]*?(?=#\[soroban_sdk::|$)/
+    );
+    expect(transferredSection).toBeTruthy();
+    const transferred = transferredSection![0];
+
+    // Topics
+    expect(transferred).toContain("old_recipient");
+    expect(transferred).toContain("new_recipient");
+
+    // Value map fields
+    expect(transferred).toContain("stream_id");
   });
 
   it("documents how to update the fixture when the contract changes", () => {
