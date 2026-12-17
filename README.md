@@ -148,6 +148,7 @@ Comprehensive technical documentation and operational guides are maintained in t
 - [docs/README.md](docs/README.md): Index of all documentation guides and specifications.
 - [docs/database-schema.md](docs/database-schema.md): Complete schema documentation for all PostgreSQL models and audit tables.
 - [docs/event-replay.md](docs/event-replay.md): Operator guide for running the failed event replay recovery CLI.
+- [docs/stream-updates.md](docs/stream-updates.md): Server-Sent Events endpoint for real-time stream updates, including how to use it with `curl` and `EventSource`.
 - [docs/debugging-a-stream.md](docs/debugging-a-stream.md): Queries to reconstruct a single stream from its event history and spot a gap or duplicate.
 - [docs/poll-tick-sequence.md](docs/poll-tick-sequence.md): Sequence diagram of a single poll tick, from fetching events to saving the indexer's position.
 - [docs/failed-events-retention.md](docs/failed-events-retention.md): Retention policy and maintenance procedures for failed event records.
@@ -158,7 +159,7 @@ Comprehensive technical documentation and operational guides are maintained in t
 The service uses PostgreSQL via Prisma. Database state is divided into four tables:
 
 - **`Stream`**: Stores the current state of each indexed token stream (amounts as wide fixed-point decimals, schedule timestamps as Unix seconds). Updated idempotently using `lastEventId` to guard against duplicate or out-of-order event application.
-- **`IndexedEvent`**: An immutable log of raw decoded contract events (`Created`, `Withdrawn`, `Cancelled`) processed by the indexer.
+- **`IndexedEvent`**: An immutable log of raw decoded contract events (`created`, `withdrawn`, `cancelled`, `topped_up`, `recipient_transferred`) processed by the indexer.
 - **`FailedEvent`**: Records contract events that failed during processing or database application, allowing operators to inspect and retry failed events via `npm run replay-failed-events`.
 - **`IndexerState`**: Single-row bookkeeping table storing indexer progress (`lastLedger`), latest Stellar network height (`chainLedger`), and RPC paging position (`cursor`).
 
@@ -285,7 +286,7 @@ header there rather than appending to it.
 | `GET` | `/streams` | List streams. Query params: `sender`, `recipient`, `token`, `status`, `minAmount`, `maxAmount`, `limit`, `offset`, `includeTotal`, `cancelled`, `cursor` — see [Filter parameters](#filter-parameters). Address filters accept lowercase and padded spellings and are normalized before matching. `total` is only included when `includeTotal=true`; `cancelled` filters by cancellation status when given, and is omitted to return both. Repeating a parameter is rejected with `400` — see [Query parameters](#query-parameters). |
 | `GET` | `/streams/summary` | Aggregate counts and exact total amounts per status (`pending`, `streaming`, `completed`, `cancelled`). Useful for dashboard overview displays without fetching individual streams. The response is cached in-process for the window set by `STREAM_SUMMARY_CACHE_TTL_MS` (2 seconds by default) — see [Stream Summary Endpoint](#stream-summary-endpoint) for the cache headers. |
 | `GET` | `/streams/{id}` | A single stream by id. Also available as `HEAD`. Optional `?at=<unix seconds>` to compute derived figures at a specific point in time instead of now. Accepts 0 to uint64 max. Responds `304` to a matching `If-None-Match`. |
-| `GET` | `/streams/{id}/events` | A single stream's indexed event history, in ascending chain order. Optional `kind` filter (`created`, `withdrawn`, `cancelled`). |
+| `GET` | `/streams/{id}/events` | A single stream's indexed event history, in ascending chain order. Optional `kind` filter (`created`, `withdrawn`, `cancelled`, `topped_up`, `recipient_transferred`). |
 | `GET` | `/streams/{id}/schedule` | Evenly spaced vesting curve points for charting, with the cliff step included. Optional `?points=<2–100>` (default 50). May return fewer points than requested for very short streams (zero-duration). Responds `304` to a matching `If-None-Match`. |
 | `GET` | `/streams/{id}/updates` | Server-Sent Events stream (`text/event-stream`) emitting `update` events with the stream view after withdrawals and cancellations. |
 | `GET` | `/accounts/{address}/summary` | Incoming and outgoing stream counts and amount totals for a single Stellar address. |
@@ -582,6 +583,7 @@ curl -s http://localhost:3000/ | jq
     { "method": "GET", "path": "/streams/:id", "description": "A single stream by id" },
     { "method": "GET", "path": "/streams/:id/events", "description": "Stream event history" },
     { "method": "GET", "path": "/streams/:id/schedule", "description": "Get stream vesting schedule; parameters: points" },
+    { "method": "GET", "path": "/streams/:id/updates", "description": "Subscribe to stream updates" },
     { "method": "GET", "path": "/accounts/:address/summary", "description": "Get account stream summary" },
     { "method": "GET", "path": "/tokens", "description": "List distinct tokens" },
     { "method": "GET", "path": "/docs", "description": "Interactive OpenAPI documentation" }
@@ -788,13 +790,15 @@ curl -s http://localhost:3000/tokens | jq
 
 For `/tokens`, use `totalStreamed`: it sums allocated amounts across active,
 completed, and cancelled streams, so it is not the amount still escrowed.
-`totalAmount` and `total` remain deprecated aliases. For
+`totalAmount` and `total` remain deprecated aliases.
 `/accounts/:address/summary` reports counts per direction and amounts under
-`byToken`, keyed by token contract. Use each token's `totalAmount` for its
-amount total. `/streams/summary` also uses `totalAmount`. The `total` alias in
-account summaries remains through at least one minor
-release; it is planned for removal in v2. The `total` field on paginated
-`/streams` responses is a stream count and is unaffected.
+`byToken`, keyed by token contract. Counts include streams in every lifecycle
+status (`pending`, `streaming`, `completed`, and `cancelled`), and amounts are
+summed per token as exact decimal strings. Use each token's `totalAmount` for
+its amount total. `/streams/summary` also uses `totalAmount`. The `total` alias
+in account summaries remains through at least one minor release; it is planned
+for removal in v2. The `total` field on paginated `/streams` responses is a
+stream count and is unaffected.
 
 **`GET /metrics`**
 ```bash
