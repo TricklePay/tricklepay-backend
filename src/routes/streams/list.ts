@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 
 import { sendError } from "../../lib/response.js";
 import { ifNoneMatchMatches, weakEtagFromBody } from "../../lib/etag.js";
+import { serializeStreamsCsv, STREAM_CSV_COLUMNS, wantsCsvResponse } from "../../lib/csv.js";
 import { parsePagination } from "../../lib/pagination.js";
 import { mapStreamResponse, parseFields } from "../../lib/stream-view.js";
 import { parseStreamId } from "../../lib/stream-id.js";
@@ -331,18 +332,39 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         );
       }
 
+      const isCsv = wantsCsvResponse(query.format, request.headers.accept);
       const now = nowSeconds();
 
       const [listResult, total] = await Promise.all([
         filter.status
           ? listStreams({ ...filter, limit, offset }, now)
           : listStreams({ ...filter, limit, offset }),
-        includeTotal
+        includeTotal && !isCsv
           ? filter.status ? countStreams(filter, now) : countStreams(filter)
           : Promise.resolve(undefined),
       ]);
 
       reply.header("Cache-Control", "public, max-age=30");
+
+      if (isCsv) {
+        const csvColumns = fields && fields.length > 0 ? fields : STREAM_CSV_COLUMNS;
+        const csvRows = listResult.streams.map((s) => ({
+          ...mapStreamResponse(s, undefined, fields),
+          cancelledAt: s.cancelled ? s.endTime.toString() : null,
+        }));
+        const csv = serializeStreamsCsv(csvRows, csvColumns);
+        const etag = weakEtagFromBody({ csv, columns: csvColumns });
+        reply.header("ETag", etag);
+
+        if (ifNoneMatchMatches(request.headers["if-none-match"], etag)) {
+          return reply.code(304).send();
+        }
+
+        const dateTag = new Date().toISOString().slice(0, 10);
+        reply.header("Content-Type", "text/csv; charset=utf-8");
+        reply.header("Content-Disposition", `attachment; filename="streams-${dateTag}.csv"`);
+        return reply.send(csv);
+      }
 
       // Built once and reused for both the ETag and the returned body so the
       // digest is derived from exactly the bytes the client would receive.
