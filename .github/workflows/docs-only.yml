@@ -1,0 +1,99 @@
+name: Docs-only pull request checks
+
+# The heavy workflows (CI, Container image and CodeQL) ignore documentation-only
+# changes with `paths-ignore`. A skipped workflow never reports its status
+# checks, which would leave required checks pending on a docs-only pull request.
+# This workflow reports those checks as successful when every changed file is a
+# Markdown file, under docs/, or an issue template.
+#
+# It uses pull_request_target so the token can write commit statuses for fork
+# pull requests, and never checks out or runs pull request code: it only reads
+# the changed file list through the GitHub API.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: docs-only-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  report-skipped-checks:
+    name: Report skipped heavy checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          retries: 3
+          script: |
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const sha = pr.head.sha;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner,
+              repo,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+            if (pr.changed_files > files.length) {
+              core.info(`Only inspected ${files.length} of ${pr.changed_files} files; not treating this pull request as docs-only.`);
+              return;
+            }
+
+            const DOCS_ONLY = [/\.md$/i, /^docs\//, /^\.github\/ISSUE_TEMPLATE\//];
+            const changedPaths = files.flatMap((file) =>
+              [file.filename, file.previous_filename].filter(Boolean),
+            );
+            const isDocsOnly =
+              files.length > 0 &&
+              changedPaths.every((path) => DOCS_ONLY.some((pattern) => pattern.test(path)));
+            if (!isDocsOnly) {
+              core.info("Changed files are outside documentation and issue templates; the heavy workflows will run.");
+              return;
+            }
+
+            // Keep in step with the job names in ci.yml, container.yml and codeql.yml.
+            const SKIPPED_CONTEXTS = [
+              "docker-build",
+              "build (20)",
+              "build (22)",
+              "depcheck",
+              "migration-check (Postgres 16)",
+              "migration-check (Postgres 17)",
+              "coverage",
+              "sbom",
+              "licenses",
+              "Lint Dockerfile (hadolint)",
+              "Build and health check",
+              "Vulnerability scan",
+              "Configuration scan (Trivy)",
+              "Analyze",
+            ];
+
+            for (const context of SKIPPED_CONTEXTS) {
+              await github.rest.repos.createCommitStatus({
+                owner,
+                repo,
+                sha,
+                state: "success",
+                context,
+                description: "Skipped: documentation-only change",
+                target_url: runUrl,
+              });
+            }
+
+            core.notice(`Reported ${SKIPPED_CONTEXTS.length} heavy checks as skipped for this docs-only pull request.`);
+            await core.summary
+              .addHeading("Docs-only pull request", 3)
+              .addRaw(
+                "Heavy workflows were skipped because only Markdown files, docs/ or issue templates changed. " +
+                  "The skipped required checks are reported as successful by this workflow.\n",
+              )
+              .write();

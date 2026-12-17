@@ -277,4 +277,48 @@ describe("poller recovery from mid-page failure", () => {
         originalTransaction;
     }
   });
+
+  it("handles a mixed page with valid, malformed, and unknown events", async () => {
+    if (!enabled) return;
+
+    const malformedBase = captured.events[2];
+    const malformed = {
+      ...malformedBase,
+      id: "malformed-mixed-854",
+      txHash: "mixed-malformed-tx-hash-854",
+      topic: malformedBase.topic.slice(0, 1),
+    } as unknown as rpc.Api.EventResponse;
+    const unknown = captured.events[4];
+    const events = [captured.events[0], captured.events[1], malformed, unknown];
+    const server = mockServer(events);
+
+    const poller = new Poller(server, config, logger);
+    await (poller as any).tick(initialPosition());
+
+    const stream = await prisma.stream.findUnique({ where: { streamId: STREAM_ID_1 } });
+    expect(stream).not.toBeNull();
+    expect(stream!.totalAmount.toString()).toBe(TOTAL_AMOUNT);
+    expect(stream!.withdrawn.toString()).toBe(WITHDRAWN_AMOUNT);
+    expect(stream!.lastEventId).toBe(WITHDRAWAL_EVENT_ID);
+
+    const failed = await prisma.failedEvent.findMany();
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({
+      eventId: malformed.id,
+      kind: "malformed",
+      streamId: "0",
+      ledger: malformed.ledger,
+      txHash: malformed.txHash,
+    });
+
+    const unknownFailure = await prisma.failedEvent.findUnique({
+      where: { eventId: unknown.id },
+    });
+    expect(unknownFailure).toBeNull();
+
+    const state = await prisma.indexerState.findFirst();
+    expect(state).not.toBeNull();
+    expect(state!.cursor).toBe(CURSOR);
+    expect(state!.lastLedger).toBe(WITHDRAWN_LEDGER);
+  });
 });

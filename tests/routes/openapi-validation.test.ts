@@ -5,6 +5,7 @@ import { metricsRoutes } from "../../src/routes/metrics.js";
 import { rootRoutes } from "../../src/routes/root.js";
 import { statusRoutes } from "../../src/routes/status.js";
 import { streamRoutes } from "../../src/routes/streams.js";
+import { streamUpdateRoutes } from "../../src/routes/stream-updates.js";
 import { buildServer } from "../../src/server.js";
 
 // The validator's own document type, so the test needs no direct dependency on
@@ -23,6 +24,7 @@ async function fetchSpec(enableDocsUi: boolean): Promise<OpenApiDocument> {
   const app = await buildServer({ enableDocsUi });
   await app.register(rootRoutes({ network: "testnet", contractId: "C123" } as never));
   await app.register(streamRoutes);
+  await app.register(streamUpdateRoutes);
   await app.register(statusRoutes);
   await app.register(metricsRoutes, { token: undefined });
   await app.ready();

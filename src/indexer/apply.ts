@@ -19,8 +19,9 @@ import {
 // What applying an event did to the stored mirror. `reconciled` means the
 // event's own data could not be used and full contract state was read instead;
 // `missing` means the stream is neither stored nor on chain, so there was
-// nothing to write.
-export type ApplyOutcome = "applied" | "duplicate" | "reconciled" | "missing";
+// nothing to write; `stale` means the stream mirror already includes a newer
+// event.
+export type ApplyOutcome = "applied" | "duplicate" | "reconciled" | "missing" | "stale";
 
 type EventHandler<E extends StreamEvent = StreamEvent> = (
   server: rpc.Server,

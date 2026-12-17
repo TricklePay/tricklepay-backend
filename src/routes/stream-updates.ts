@@ -3,6 +3,8 @@
 // events as the indexer applies them, removing the need to poll the detail
 // endpoint for withdrawals and cancellations.
 
+import type { ServerResponse } from "node:http";
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { getStream } from "../repositories/streams.js";
 import { sendError } from "../lib/response.js";
@@ -61,6 +63,31 @@ export async function streamUpdateRoutes(
   const maxConnections = opts.maxConnections ?? MAX_SSE_CONNECTIONS;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_SSE_TIMEOUT_MS;
   const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_SSE_HEARTBEAT_INTERVAL_MS;
+  // Responses owned by this registration, so closing the server can end every
+  // open stream instead of waiting for its idle timeout.
+  const openStreams = new Set<ServerResponse>();
+  // preClose runs before Fastify calls server.close(), so ending the streams
+  // here lets app.close() resolve without waiting for open SSE connections.
+  app.addHook("preClose", async () => {
+    for (const raw of openStreams) {
+      if (raw.destroyed) continue;
+      if (raw.writableEnded) {
+        // The stream already ended; only the keep-alive socket is left.
+        raw.destroy();
+        continue;
+      }
+      try {
+        // Finish the chunked response, then close the socket so Fastify's
+        // server.close() does not wait for the keep-alive timeout.
+        raw.end(() => {
+          if (!raw.destroyed) raw.destroy();
+        });
+      } catch {
+        raw.destroy();
+      }
+    }
+    openStreams.clear();
+  });
   if (!app.getSchema(RATE_LIMITED_RESPONSE_SCHEMA_ID)) app.addSchema(rateLimitedResponseSchema);
   if (!app.getSchema(SERVER_ERROR_RESPONSE_SCHEMA_ID)) app.addSchema(serverErrorResponseSchema);
 
@@ -89,7 +116,11 @@ export async function streamUpdateRoutes(
         response: {
           200: {
             description: "Server-Sent Events stream. Each event has type 'update' and carries the stream view as JSON data.",
-            type: "string",
+            content: {
+              "text/event-stream": {
+                schema: { type: "string" },
+              },
+            },
             headers: {
               "Content-Type": {
                 type: "string",
@@ -186,6 +217,7 @@ export async function streamUpdateRoutes(
       reply.hijack();
       reply.raw.writeHead(200, responseHeaders);
       reply.raw.flushHeaders();
+      openStreams.add(reply.raw);
 
       // Send initial comment to establish the connection
       reply.raw.write(": connected\n\n");
@@ -207,6 +239,7 @@ export async function streamUpdateRoutes(
         if (heartbeatHandle) clearInterval(heartbeatHandle);
         unsubscribe?.();
         unsubscribe = null;
+        openStreams.delete(reply.raw);
         activeConnections -= 1;
         resolveDone?.();
         resolveDone = null;

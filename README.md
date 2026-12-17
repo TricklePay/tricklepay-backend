@@ -288,7 +288,7 @@ header there rather than appending to it.
 | `GET` | `/streams/{id}` | A single stream by id. Also available as `HEAD`. Optional `?at=<unix seconds>` to compute derived figures at a specific point in time instead of now. Accepts 0 to uint64 max. Responds `304` to a matching `If-None-Match`. |
 | `GET` | `/streams/{id}/events` | A single stream's indexed event history, in ascending chain order. Optional `kind` filter (`created`, `withdrawn`, `cancelled`, `topped_up`, `recipient_transferred`). |
 | `GET` | `/streams/{id}/schedule` | Evenly spaced vesting curve points for charting, with the cliff step included. Optional `?points=<2–100>` (default 50). May return fewer points than requested for very short streams (zero-duration). Responds `304` to a matching `If-None-Match`. |
-| `GET` | `/streams/{id}/updates` | Server-Sent Events stream that pushes an `update` event with the updated stream whenever the indexer applies a contract event. Capped at 1000 connections per process and closed after 5 minutes without an update; sends a heartbeat every 30 seconds. See [docs/stream-updates.md](docs/stream-updates.md). |
+| `GET` | `/streams/{id}/updates` | Server-Sent Events stream (`text/event-stream`) emitting `update` events with the stream view after withdrawals and cancellations. |
 | `GET` | `/accounts/{address}/summary` | Incoming and outgoing stream counts and amount totals for a single Stellar address. |
 | `GET` | `/tokens` | Each distinct streamed token, with its stream count and total streamed amount. |
 | `GET` | `/metrics` | Prometheus metrics. Optional bearer authentication via `METRICS_TOKEN`. |
@@ -343,10 +343,10 @@ The `GET /streams` endpoint supports pagination through the following query para
 |-----------|------|---------|---------|-------------|
 | `limit` | integer | 50 | 100 | Maximum number of streams to return per page |
 | `offset` | integer | 0 | 10,000 | Zero-based index of the first stream to return |
-| `cursor` | string | - | - | Opaque cursor from a previous response for stable pagination |
+| `cursor` | string | - | - | [Opaque cursor](docs/cursor-compatibility.md) from a previous response for stable pagination |
 | `includeTotal` | boolean | false | - | When `true`, includes the total count of matching streams |
 
-**Note:** When `cursor` is provided, `offset` is ignored and offset ceiling checks are skipped. Use cursor-based pagination for stable results under concurrent inserts.
+**Note:** When `cursor` is provided, `offset` is ignored and offset ceiling checks are skipped. Use cursor-based pagination for stable results under concurrent inserts. Cursors are opaque and must be passed back verbatim; see [Cursor format and compatibility](docs/cursor-compatibility.md) for their lifetime and what an invalid or pre-upgrade cursor returns.
 
 **Revalidation:** `GET /streams` responses carry a weak `ETag` derived from the response body. Send it back in an `If-None-Match` header to receive `304 Not Modified` with no body when nothing changed, saving bandwidth on repeat polls. The `ETag` changes whenever any returned field changes (streams, `total`, `nextCursor`, or pagination).
 
@@ -818,10 +818,10 @@ The `GET /streams` endpoint supports pagination through the following query para
 |-----------|------|---------|---------|-------------|
 | `limit` | integer | 50 | 100 | Maximum number of streams to return per page |
 | `offset` | integer | 0 | 10,000 | Zero-based index of the first stream to return |
-| `cursor` | string | - | - | Opaque cursor from a previous response for stable pagination |
+| `cursor` | string | - | - | [Opaque cursor](docs/cursor-compatibility.md) from a previous response for stable pagination |
 | `includeTotal` | boolean | false | - | When `true`, includes the total count of matching streams |
 
-**Note:** When `cursor` is provided, `offset` is ignored and offset ceiling checks are skipped. Use cursor-based pagination for stable results under concurrent inserts.
+**Note:** When `cursor` is provided, `offset` is ignored and offset ceiling checks are skipped. Use cursor-based pagination for stable results under concurrent inserts. Cursors are opaque and must be passed back verbatim; see [Cursor format and compatibility](docs/cursor-compatibility.md) for their lifetime and what an invalid or pre-upgrade cursor returns.
 
 **Revalidation:** `GET /streams` responses carry a weak `ETag` derived from the response body. Send it back in an `If-None-Match` header to receive `304 Not Modified` with no body when nothing changed, saving bandwidth on repeat polls. The `ETag` changes whenever any returned field changes (streams, `total`, `nextCursor`, or pagination).
 When `cursor` is provided, `offset` is ignored and the offset ceiling check
