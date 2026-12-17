@@ -12,13 +12,24 @@ import type { FastifyInstance } from "fastify";
 
 import { REQUEST_ID_HEADER } from "./request-id.js";
 
+function resolveRequestId(requestId: unknown): string | null {
+  if (typeof requestId !== "string") {
+    return null;
+  }
+  const trimmed = requestId.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 /**
- * Registers the onSend hook that sets the `x-request-id` response header
- * on every reply.
+ * Registers the `onSend` hook that sets the `x-request-id` response header
+ * on every reply when a non-empty request ID is present.
  */
 export function registerRequestIdHook(app: FastifyInstance): void {
   app.addHook("onSend", async (request, reply, payload) => {
-    reply.header(REQUEST_ID_HEADER, request.id);
+    const requestId = resolveRequestId(request.id);
+    if (requestId && !reply.hasHeader(REQUEST_ID_HEADER)) {
+      reply.header(REQUEST_ID_HEADER, requestId);
+    }
     return payload;
   });
 }
