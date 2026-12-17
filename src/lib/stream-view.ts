@@ -46,6 +46,8 @@ export const VALID_STREAM_FIELDS = [
   "status",
   "createdLedger",
   "updatedLedger",
+  "chainCreatedAt",
+  "reference",
 ] as const;
 
 export type StreamField = (typeof VALID_STREAM_FIELDS)[number];
@@ -131,6 +133,14 @@ export function mapStreamResponse(
     status: statusOf(stream, now),
     createdLedger: stream.createdLedger,
     updatedLedger: stream.updatedLedger,
+    chainCreatedAt:
+      stream.chainCreatedAt !== null && stream.chainCreatedAt !== undefined
+        ? stream.chainCreatedAt.toString()
+        : null,
+    reference:
+      stream.reference !== null && stream.reference !== undefined
+        ? Buffer.from(stream.reference).toString("hex")
+        : null,
   };
 
   // If fields are specified, return only those fields

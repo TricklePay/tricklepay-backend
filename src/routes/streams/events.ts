@@ -41,8 +41,8 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
           properties: {
             kind: {
               type: "string",
-              enum: ["created", "withdrawn", "cancelled"],
-              description: "Filter events by kind (created, withdrawn, or cancelled).",
+              enum: ["created", "withdrawn", "cancelled", "topped_up", "recipient_transferred"],
+              description: "Filter events by kind.",
             },
             cumulative: {
               type: "boolean",
@@ -71,7 +71,13 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
         return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid stream id");
       }
 
-      const validKinds: readonly string[] = ["created", "withdrawn", "cancelled"];
+      const validKinds: readonly string[] = [
+        "created",
+        "withdrawn",
+        "cancelled",
+        "topped_up",
+        "recipient_transferred",
+      ];
       if (kind !== undefined && !validKinds.includes(kind)) {
         return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid event kind");
       }
@@ -103,6 +109,7 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
           txHash: event.txHash,
           sender: event.sender ?? null,
           recipient: event.recipient ?? null,
+          destination: event.destination ?? null,
           token: event.token ?? null,
           totalAmount: bigIntToStringNullable(event.totalAmount),
           amount: bigIntToStringNullable(event.amount),

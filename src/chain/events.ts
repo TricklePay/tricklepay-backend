@@ -1,6 +1,6 @@
 import { scValToNative } from "@stellar/stellar-sdk";
 
-import type { rpc } from "@stellar/stellar-sdk";
+import type { rpc, xdr } from "@stellar/stellar-sdk";
 
 import { toUnixSeconds } from "../lib/time.js";
 
@@ -36,6 +36,8 @@ export interface CreatedEvent extends BaseEvent {
   startTime: bigint;
   endTime: bigint;
   cliffTime: bigint;
+  chainCreatedAt: bigint | null;
+  reference: Uint8Array | null;
 }
 
 export interface WithdrawnEvent extends BaseEvent {
@@ -43,6 +45,7 @@ export interface WithdrawnEvent extends BaseEvent {
   streamId: bigint;
   recipient: string;
   amount: bigint;
+  destination: string;
 }
 
 export interface CancelledEvent extends BaseEvent {
@@ -53,7 +56,28 @@ export interface CancelledEvent extends BaseEvent {
   senderRefund: bigint;
 }
 
-export type StreamEvent = CreatedEvent | WithdrawnEvent | CancelledEvent;
+export interface ToppedUpEvent extends BaseEvent {
+  kind: "topped_up";
+  streamId: bigint;
+  sender: string;
+  addedAmount: bigint;
+  newTotalAmount: bigint;
+  newEndTime: bigint;
+}
+
+export interface RecipientTransferredEvent extends BaseEvent {
+  kind: "recipient_transferred";
+  streamId: bigint;
+  oldRecipient: string;
+  newRecipient: string;
+}
+
+export type StreamEvent =
+  | CreatedEvent
+  | WithdrawnEvent
+  | CancelledEvent
+  | ToppedUpEvent
+  | RecipientTransferredEvent;
 
 // Maximum value for a uint128: 2^128 - 1.
 const MAX_UINT128 = (1n << 128n) - 1n;
@@ -108,6 +132,26 @@ function requireString(data: Record<string, unknown>, field: string): string {
   return value;
 }
 
+function requireBytes(data: Record<string, unknown>, field: string): Uint8Array {
+  const value = data[field];
+  if (!(value instanceof Uint8Array)) {
+    throw new InvalidEventError(`field "${field}" is missing or invalid`);
+  }
+  if (value.length > 64) {
+    throw new InvalidEventError(`field "${field}" exceeds 64 bytes: ${value.length}`);
+  }
+  return value;
+}
+
+function requireTopicString(topics: xdr.ScVal[], index: number, field: string): string {
+  requireTopic(topics, index, field);
+  const value = scValToNative(topics[index]);
+  if (typeof value !== "string") {
+    throw new InvalidEventError(`topic field "${field}" is missing or invalid`);
+  }
+  return value;
+}
+
 /**
  * Decodes one Stellar RPC event into a typed stream event.
  *
@@ -148,7 +192,13 @@ export function decodeEvent(event: rpc.Api.EventResponse): StreamEvent | null {
     }
 
     const name = scValToNative(topics[0]) as string;
-    if (name !== "created" && name !== "withdrawn" && name !== "cancelled") {
+    if (
+      name !== "created" &&
+      name !== "withdrawn" &&
+      name !== "cancelled" &&
+      name !== "topped_up" &&
+      name !== "recipient_transferred"
+    ) {
       return null;
     }
 
@@ -166,23 +216,19 @@ export function decodeEvent(event: rpc.Api.EventResponse): StreamEvent | null {
 
     switch (name) {
       case "created": {
-        requireTopic(topics, 1, "sender");
-        requireTopic(topics, 2, "recipient");
+        const sender = requireTopicString(topics, 1, "sender");
+        const recipient = requireTopicString(topics, 2, "recipient");
         const totalAmount = requireBigInt(data, "total_amount");
         validateAmount(totalAmount, "total_amount");
-        const sender = scValToNative(topics[1]);
-        const recipient = scValToNative(topics[2]);
-        if (typeof sender !== "string") {
-          throw new InvalidEventError("topic field \"sender\" is missing or invalid");
-        }
-        if (typeof recipient !== "string") {
-          throw new InvalidEventError("topic field \"recipient\" is missing or invalid");
-        }
         const streamId = requireBigInt(data, "id");
         const token = requireString(data, "token");
         const startTime = requireBigInt(data, "start_time");
         const endTime = requireBigInt(data, "end_time");
         const cliffTime = requireBigInt(data, "cliff_time");
+        const chainCreatedAt =
+          data.created_at !== undefined ? requireBigInt(data, "created_at") : null;
+        const reference =
+          data.reference !== undefined ? requireBytes(data, "reference") : null;
         return {
           kind: "created",
           ...base,
@@ -194,35 +240,32 @@ export function decodeEvent(event: rpc.Api.EventResponse): StreamEvent | null {
           startTime,
           endTime,
           cliffTime,
+          chainCreatedAt,
+          reference,
         };
       }
       case "withdrawn": {
-        requireTopic(topics, 1, "recipient");
+        const recipient = requireTopicString(topics, 1, "recipient");
         const amount = requireBigInt(data, "amount");
         validateAmount(amount, "amount");
-        const recipient = scValToNative(topics[1]);
-        if (typeof recipient !== "string") {
-          throw new InvalidEventError("topic field \"recipient\" is missing or invalid");
-        }
         const streamId = requireBigInt(data, "id");
+        const destination =
+          data.destination !== undefined ? requireString(data, "destination") : recipient;
         return {
           kind: "withdrawn",
           ...base,
           recipient,
           streamId,
           amount,
+          destination,
         };
       }
       case "cancelled": {
-        requireTopic(topics, 1, "sender");
+        const sender = requireTopicString(topics, 1, "sender");
         const recipientAmount = requireBigInt(data, "recipient_amount");
         const senderRefund = requireBigInt(data, "sender_refund");
         validateAmount(recipientAmount, "recipient_amount");
         validateAmount(senderRefund, "sender_refund");
-        const sender = scValToNative(topics[1]);
-        if (typeof sender !== "string") {
-          throw new InvalidEventError("topic field \"sender\" is missing or invalid");
-        }
         const streamId = requireBigInt(data, "id");
         return {
           kind: "cancelled",
@@ -231,6 +274,36 @@ export function decodeEvent(event: rpc.Api.EventResponse): StreamEvent | null {
           streamId,
           recipientAmount,
           senderRefund,
+        };
+      }
+      case "topped_up": {
+        const sender = requireTopicString(topics, 1, "sender");
+        const streamId = requireBigInt(data, "stream_id");
+        const addedAmount = requireBigInt(data, "added_amount");
+        const newTotalAmount = requireBigInt(data, "new_total_amount");
+        validateAmount(addedAmount, "added_amount");
+        validateAmount(newTotalAmount, "new_total_amount");
+        const newEndTime = requireBigInt(data, "new_end_time");
+        return {
+          kind: "topped_up",
+          ...base,
+          sender,
+          streamId,
+          addedAmount,
+          newTotalAmount,
+          newEndTime,
+        };
+      }
+      case "recipient_transferred": {
+        const oldRecipient = requireTopicString(topics, 1, "old_recipient");
+        const newRecipient = requireTopicString(topics, 2, "new_recipient");
+        const streamId = requireBigInt(data, "stream_id");
+        return {
+          kind: "recipient_transferred",
+          ...base,
+          streamId,
+          oldRecipient,
+          newRecipient,
         };
       }
       default:

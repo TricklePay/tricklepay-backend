@@ -153,6 +153,20 @@ export const streamViewSchema = {
         "Ledger sequence number of the most recent on-chain event applied to this stream.",
       examples: [200],
     },
+    chainCreatedAt: {
+      type: "string",
+      nullable: true,
+      description:
+        "On-chain creation timestamp in Unix seconds (decimal string), or null for streams indexed prior to this field.",
+      examples: ["1735689600"],
+    },
+    reference: {
+      type: "string",
+      nullable: true,
+      description:
+        "Hex-encoded external reference (up to 64 bytes) attached at stream creation, or null if absent.",
+      examples: ["696e766f6963652d3432"],
+    },
   },
 } as const;
 
@@ -304,7 +318,7 @@ export const streamEventSchema = {
     },
     kind: {
       type: "string",
-      enum: ["created", "withdrawn", "cancelled"],
+      enum: ["created", "withdrawn", "cancelled", "topped_up", "recipient_transferred"],
       description: "Event kind emitted by the stream contract.",
     },
     streamId: {
@@ -330,7 +344,12 @@ export const streamEventSchema = {
     recipient: {
       type: "string",
       nullable: true,
-      description: "Recipient address for created/withdrawn/cancelled events, if present.",
+      description: "Recipient address for created/withdrawn/cancelled/recipient_transferred events, if present.",
+    },
+    destination: {
+      type: "string",
+      nullable: true,
+      description: "Payout destination address for withdrawn events, if present.",
     },
     token: {
       type: "string",

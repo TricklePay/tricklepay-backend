@@ -50,6 +50,8 @@ describe("decodeEvent", () => {
       startTime: 1735689600n,
       endTime: 1767225600n,
       cliffTime: 1740000000n,
+      chainCreatedAt: null,
+      reference: null,
       id: "0241050272077447168-0000000001",
       ledger: 56123890,
       closedAt: 1762161262n, // 2025-11-03T09:14:22Z
@@ -63,6 +65,7 @@ describe("decodeEvent", () => {
       streamId: 42n,
       recipient: RECIPIENT,
       amount: 2_500_000n * UNIT,
+      destination: RECIPIENT,
       id: "0241383411213664256-0000000001",
       ledger: 56201455,
       closedAt: 1762623665n, // 2025-11-08T17:41:05Z
@@ -128,6 +131,7 @@ describe("decodeEvent", () => {
     // value map for the id, token, amount and schedule. Nothing is dropped, and
     // nothing extra leaks in.
     expect(Object.keys(decodeEvent(page.events[CREATED]) ?? {}).sort()).toEqual([
+      "chainCreatedAt",
       "cliffTime",
       "closedAt",
       "endTime",
@@ -135,6 +139,7 @@ describe("decodeEvent", () => {
       "kind",
       "ledger",
       "recipient",
+      "reference",
       "sender",
       "startTime",
       "streamId",

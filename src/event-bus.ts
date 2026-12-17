@@ -5,7 +5,7 @@ import type { StreamEvent } from "./chain/events.js";
 // Event payload when a stream is updated
 export interface StreamUpdateEvent {
   streamId: bigint;
-  kind: "created" | "withdrawn" | "cancelled";
+  kind: StreamEvent["kind"];
   stream: Stream;
   eventId: string;
   ledger: number;

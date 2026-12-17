@@ -27,6 +27,8 @@ export interface UpsertStreamInput {
   cancelled: boolean;
   ledger: number;
   eventId?: string;
+  chainCreatedAt?: bigint | null;
+  reference?: Uint8Array | null;
 }
 
 // A stream at creation: the `created` event carries every field, with
@@ -42,6 +44,8 @@ export interface InsertStreamInput {
   cliffTime: bigint;
   ledger: number;
   eventId: string;
+  chainCreatedAt?: bigint | null;
+  reference?: Uint8Array | null;
 }
 
 export interface WithdrawalInput {
@@ -58,6 +62,22 @@ export interface CancellationInput {
   // Unix seconds at which the cancellation happened, which becomes the stream's
   // frozen end time.
   cancelledAt: bigint;
+  ledger: number;
+  eventId: string;
+}
+
+export interface TopUpInput {
+  streamId: bigint;
+  addedAmount: bigint;
+  newTotalAmount: bigint;
+  newEndTime: bigint;
+  ledger: number;
+  eventId: string;
+}
+
+export interface RecipientTransferInput {
+  streamId: bigint;
+  newRecipient: string;
   ledger: number;
   eventId: string;
 }
@@ -204,8 +224,13 @@ export async function upsertStream(input: UpsertStreamInput, tx: Prisma.Transact
       createdLedger: input.ledger,
       updatedLedger: input.ledger,
       lastEventId: input.eventId,
+      ...(input.chainCreatedAt !== undefined ? { chainCreatedAt: input.chainCreatedAt } : {}),
+      ...(input.reference !== undefined
+        ? { reference: input.reference ? Buffer.from(input.reference) : null }
+        : {}),
     },
     update: {
+      recipient: input.recipient,
       totalAmount,
       withdrawn,
       startTime: input.startTime,
@@ -214,6 +239,10 @@ export async function upsertStream(input: UpsertStreamInput, tx: Prisma.Transact
       cancelled: input.cancelled,
       updatedLedger: input.ledger,
       lastEventId: input.eventId,
+      ...(input.chainCreatedAt !== undefined ? { chainCreatedAt: input.chainCreatedAt } : {}),
+      ...(input.reference !== undefined
+        ? { reference: input.reference ? Buffer.from(input.reference) : null }
+        : {}),
     },
   });
   });
@@ -241,6 +270,10 @@ export async function insertStream(input: InsertStreamInput, tx: Prisma.Transact
         createdLedger: input.ledger,
         updatedLedger: input.ledger,
         lastEventId: input.eventId,
+        ...(input.chainCreatedAt !== undefined ? { chainCreatedAt: input.chainCreatedAt } : {}),
+        ...(input.reference !== undefined
+          ? { reference: input.reference ? Buffer.from(input.reference) : null }
+          : {}),
       },
     ],
     skipDuplicates: true,
@@ -308,6 +341,45 @@ export async function applyCancellation(input: CancellationInput, tx: Prisma.Tra
     return applyFn(tx);
   }
   return prisma.$transaction(applyFn);
+  });
+}
+
+// Applies a `topped_up` event. The contract emits the new total amount and
+// new end time so the stored stream updates both fields atomically.
+export async function applyTopUp(input: TopUpInput, tx: Prisma.TransactionClient = prisma): Promise<ApplyResult> {
+  return measureRepositoryCall("applyTopUp", async () => {
+    const result = await tx.stream.updateMany({
+      where: notYetApplied(input.streamId, input.eventId),
+      data: {
+        totalAmount: decimal(input.newTotalAmount),
+        endTime: input.newEndTime,
+        updatedLedger: input.ledger,
+        lastEventId: input.eventId,
+      },
+    });
+
+    if (result.count > 0) return "applied";
+    return classifyMiss(input.streamId, tx);
+  });
+}
+
+// Applies a `recipient_transferred` event by updating the stream's recipient.
+export async function applyRecipientTransfer(
+  input: RecipientTransferInput,
+  tx: Prisma.TransactionClient = prisma,
+): Promise<ApplyResult> {
+  return measureRepositoryCall("applyRecipientTransfer", async () => {
+    const result = await tx.stream.updateMany({
+      where: notYetApplied(input.streamId, input.eventId),
+      data: {
+        recipient: input.newRecipient,
+        updatedLedger: input.ledger,
+        lastEventId: input.eventId,
+      },
+    });
+
+    if (result.count > 0) return "applied";
+    return classifyMiss(input.streamId, tx);
   });
 }
 

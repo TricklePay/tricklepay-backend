@@ -345,6 +345,8 @@ describe("Poller", () => {
         startTime: 0n,
         endTime: 100n,
         cliffTime: 0n,
+        chainCreatedAt: null,
+        reference: null,
       };
     });
 

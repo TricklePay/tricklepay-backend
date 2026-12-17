@@ -21,6 +21,8 @@ export interface OnChainStream {
   endTime: bigint;
   cliffTime: bigint;
   cancelled: boolean;
+  chainCreatedAt?: bigint | null;
+  reference?: Uint8Array | null;
 }
 
 // Reads a stream's full state by simulating a `get_stream` call. Simulation is
@@ -48,7 +50,10 @@ export async function fetchStream(
     return null;
   }
 
-  const s = scValToNative(sim.result.retval) as Record<string, bigint | string | boolean>;
+  const s = scValToNative(sim.result.retval) as Record<
+    string,
+    bigint | string | boolean | Uint8Array | undefined
+  >;
   return {
     sender: s.sender as string,
     recipient: s.recipient as string,
@@ -59,5 +64,7 @@ export async function fetchStream(
     endTime: s.end_time as bigint,
     cliffTime: s.cliff_time as bigint,
     cancelled: s.cancelled as boolean,
+    chainCreatedAt: typeof s.created_at === "bigint" ? s.created_at : null,
+    reference: s.reference instanceof Uint8Array ? s.reference : null,
   };
 }
