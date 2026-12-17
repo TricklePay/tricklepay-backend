@@ -728,14 +728,14 @@ export async function getAccountSummary(
     const empty = (): AccountDirectionSummary => ({ count: 0, byToken: {} });
     const summary = { incoming: empty(), outgoing: empty() };
     for (const row of rows) {
-      const totalAmount = row.totalAmount.toString();
+      const totalAmount = row.totalAmount.toFixed();
       summary[row.direction].count += Number(row.count);
       summary[row.direction].byToken[row.token] = {
         totalAmount,
         total: totalAmount,
-        withdrawn: row.withdrawn.toString(),
-        vested: row.vested.toString(),
-        withdrawable: row.withdrawable.toString(),
+        withdrawn: row.withdrawn.toFixed(),
+        vested: row.vested.toFixed(),
+        withdrawable: row.withdrawable.toFixed(),
       };
     }
     return summary;

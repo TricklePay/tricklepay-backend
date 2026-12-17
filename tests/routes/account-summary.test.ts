@@ -505,8 +505,7 @@ describe("GET /accounts/:address/summary", { timeout: 20000 }, () => {
     });
   });
 
-  it("handles mixed stream states: pending, streaming, completed, cancelled", async () => {
-    // A comprehensive test covering all stream lifecycle states in one summary.
+  it("handles mixed stream states: pending, streaming, completed, cancelled", async () => {    // A comprehensive test covering all stream lifecycle states in one summary.
     vi.useFakeTimers();
     vi.setSystemTime(1500 * 1000); // t = 1500
 
@@ -577,6 +576,185 @@ describe("GET /accounts/:address/summary", { timeout: 20000 }, () => {
           withdrawn: "800",
           vested: "1800",
           withdrawable: "1000",
+        },
+      },
+    });
+  });
+
+  it("sums near-maximum amounts across tokens and counts every status", async () => {
+    // Every amount is near uint128 max; sums are exact decimal strings.
+    vi.useFakeTimers();
+    vi.setSystemTime(5000 * 1000);
+
+    const TOKEN_A = CONTRACT;
+    const TOKEN_B = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+    const OTHER = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";
+    const amount = (value: string) => ({ toString: () => value });
+
+    const A1 = "340282366920938463463374607431768211000";
+    const A2 = "340282366920938463463374607431768211452";
+    const A4 = "340282366920938463463374607431768000000";
+    const A5 = "340282366920938463463374607431768210000";
+    const B1 = "340282366920938463463374607431768210452";
+    const B2 = "340282366920938463463374607431768211448";
+    const B3 = "340282366920938463463374607431768211400";
+    const B5 = "340282366920938463463374607431768200000";
+
+    const incomingStreams = [
+      // Pending on token A: not started, counts toward the total but vests nothing.
+      makeStream({
+        streamId: 101n,
+        sender: OTHER,
+        recipient: ACCOUNT,
+        token: TOKEN_A,
+        totalAmount: amount(A1),
+        withdrawn: amount("0"),
+        startTime: 6000n,
+        endTime: 7000n,
+        cliffTime: 6000n,
+        cancelled: false,
+      }),
+      // Streaming on token A: 50% elapsed, 25% withdrawn.
+      makeStream({
+        streamId: 102n,
+        sender: OTHER,
+        recipient: ACCOUNT,
+        token: TOKEN_A,
+        totalAmount: amount(A2),
+        withdrawn: amount("85070591730234615865843651857942052863"),
+        startTime: 4000n,
+        endTime: 6000n,
+        cliffTime: 4000n,
+        cancelled: false,
+      }),
+      // Completed on token B: fully vested, half withdrawn.
+      makeStream({
+        streamId: 103n,
+        sender: OTHER,
+        recipient: ACCOUNT,
+        token: TOKEN_B,
+        totalAmount: amount(B3),
+        withdrawn: amount("170141183460469231731687303715884105700"),
+        startTime: 1000n,
+        endTime: 4000n,
+        cliffTime: 1000n,
+        cancelled: false,
+      }),
+      // Cancelled on token B: frozen total, half withdrawn, still counted.
+      makeStream({
+        streamId: 104n,
+        sender: OTHER,
+        recipient: ACCOUNT,
+        token: TOKEN_B,
+        totalAmount: amount(B1),
+        withdrawn: amount("170141183460469231731687303715884105226"),
+        startTime: 3000n,
+        endTime: 4500n,
+        cliffTime: 3000n,
+        cancelled: true,
+      }),
+    ];
+
+    const outgoingStreams = [
+      // Streaming on token A: 50% elapsed, 25% withdrawn.
+      makeStream({
+        streamId: 105n,
+        sender: ACCOUNT,
+        recipient: OTHER,
+        token: TOKEN_A,
+        totalAmount: amount(A4),
+        withdrawn: amount("85070591730234615865843651857942000000"),
+        startTime: 4000n,
+        endTime: 6000n,
+        cliffTime: 4000n,
+        cancelled: false,
+      }),
+      // Cancelled on token A: frozen total, half withdrawn, still counted.
+      makeStream({
+        streamId: 106n,
+        sender: ACCOUNT,
+        recipient: OTHER,
+        token: TOKEN_A,
+        totalAmount: amount(A5),
+        withdrawn: amount("170141183460469231731687303715884105000"),
+        startTime: 3000n,
+        endTime: 4500n,
+        cliffTime: 3000n,
+        cancelled: true,
+      }),
+      // Pending on token B: not started, counts toward the total but vests nothing.
+      makeStream({
+        streamId: 107n,
+        sender: ACCOUNT,
+        recipient: OTHER,
+        token: TOKEN_B,
+        totalAmount: amount(B2),
+        withdrawn: amount("0"),
+        startTime: 6000n,
+        endTime: 7000n,
+        cliffTime: 6000n,
+        cancelled: false,
+      }),
+      // Completed on token B: fully vested, half withdrawn.
+      makeStream({
+        streamId: 108n,
+        sender: ACCOUNT,
+        recipient: OTHER,
+        token: TOKEN_B,
+        totalAmount: amount(B5),
+        withdrawn: amount("170141183460469231731687303715884100000"),
+        startTime: 1000n,
+        endTime: 4000n,
+        cliffTime: 1000n,
+        cancelled: false,
+      }),
+    ];
+
+    streamsRepo.getAccountStreams.mockResolvedValue({
+      incoming: incomingStreams as any,
+      outgoing: outgoingStreams as any,
+    });
+
+    const response = await getAccountSummary(ACCOUNT);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      incoming: {
+        count: 4,
+        byToken: {
+          [TOKEN_A]: {
+            totalAmount: "680564733841876926926749214863536422452",
+            total: "680564733841876926926749214863536422452",
+            withdrawn: "85070591730234615865843651857942052863",
+            vested: "170141183460469231731687303715884105726",
+            withdrawable: "85070591730234615865843651857942052863",
+          },
+          [TOKEN_B]: {
+            totalAmount: "680564733841876926926749214863536421852",
+            total: "680564733841876926926749214863536421852",
+            withdrawn: "340282366920938463463374607431768210926",
+            vested: "680564733841876926926749214863536421852",
+            withdrawable: "340282366920938463463374607431768210926",
+          },
+        },
+      },
+      outgoing: {
+        count: 4,
+        byToken: {
+          [TOKEN_A]: {
+            totalAmount: "680564733841876926926749214863536210000",
+            total: "680564733841876926926749214863536210000",
+            withdrawn: "255211775190703847597530955573826105000",
+            vested: "510423550381407695195061911147652210000",
+            withdrawable: "255211775190703847597530955573826105000",
+          },
+          [TOKEN_B]: {
+            totalAmount: "680564733841876926926749214863536411448",
+            total: "680564733841876926926749214863536411448",
+            withdrawn: "170141183460469231731687303715884100000",
+            vested: "340282366920938463463374607431768200000",
+            withdrawable: "170141183460469231731687303715884100000",
+          },
         },
       },
     });
