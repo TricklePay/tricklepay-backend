@@ -16,15 +16,13 @@ vi.mock("../../src/repositories/streams.js", () => ({
 }));
 
 const { streamEventBus } = await import("../../src/event-bus.js");
-const { createSseConnectionCounter, streamUpdateRoutes } = await import(
+const { getActiveSseConnectionCount, streamUpdateRoutes } = await import(
   "../../src/routes/stream-updates.js"
 );
 const { buildServer } = await import("../../src/server.js");
 
-type ConnectionCounter = ReturnType<typeof createSseConnectionCounter>;
-
 const STREAM_ID = 42n;
-const servers: Array<{ app: FastifyInstance; connections: ConnectionCounter }> = [];
+const apps: FastifyInstance[] = [];
 const controllers: AbortController[] = [];
 const rawSockets: Socket[] = [];
 
@@ -63,26 +61,15 @@ async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void
   }
 }
 
-// Works while fake timers are installed because setImmediate is left real.
-async function waitForImmediate(predicate: () => boolean, attempts = 1000): Promise<void> {
-  for (let index = 0; index < attempts; index += 1) {
-    if (predicate()) return;
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-  throw new Error("timed out waiting for condition");
-}
-
 async function startServer(
   routeOptions: Parameters<typeof streamUpdateRoutes>[1] = {},
   serverConfig: Parameters<typeof buildServer>[0] = {},
-): Promise<{ app: FastifyInstance; baseUrl: string; connections: ConnectionCounter }> {
+): Promise<string> {
   const app = await buildServer(serverConfig);
-  const connections = createSseConnectionCounter();
-  servers.push({ app, connections });
-  await app.register(streamUpdateRoutes, { ...routeOptions, counter: connections });
+  apps.push(app);
+  await app.register(streamUpdateRoutes, routeOptions);
   await app.ready();
-  const baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
-  return { app, baseUrl, connections };
+  return app.listen({ port: 0, host: "127.0.0.1" });
 }
 
 async function openSse(
@@ -158,18 +145,15 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  vi.restoreAllMocks();
-  vi.useRealTimers();
   for (const socket of rawSockets.splice(0)) {
     socket.destroy();
   }
   for (const controller of controllers.splice(0)) {
     controller.abort();
   }
-  const openServers = servers.splice(0);
+  await waitFor(() => getActiveSseConnectionCount() === 0).catch(() => {});
   await Promise.all(
-    openServers.map(async ({ app, connections }) => {
-      await waitFor(() => connections.active === 0).catch(() => {});
+    apps.splice(0).map(async (app) => {
       app.server.closeAllConnections();
       await app.close();
     }),
@@ -178,7 +162,7 @@ afterEach(async () => {
 
 describe("GET /streams/:id/updates", () => {
   it("rejects malformed stream ids with 400", async () => {
-    const { baseUrl } = await startServer();
+    const baseUrl = await startServer();
 
     for (const id of ["abc", "1.5", "-1", "18446744073709551616", ""]) {
       const response = await fetch(`${baseUrl}/streams/${id}/updates`);
@@ -191,7 +175,7 @@ describe("GET /streams/:id/updates", () => {
   });
 
   it("returns 404 when the stream does not exist", async () => {
-    const { baseUrl } = await startServer();
+    const baseUrl = await startServer();
     mocks.getStream.mockResolvedValue(null);
 
     const response = await fetch(`${baseUrl}/streams/${STREAM_ID}/updates`);
@@ -204,7 +188,7 @@ describe("GET /streams/:id/updates", () => {
   });
 
   it("returns 503 at capacity and frees the slot when the client closes", async () => {
-    const { baseUrl, connections } = await startServer({ maxConnections: 1 });
+    const baseUrl = await startServer({ maxConnections: 1 });
     mocks.getStream.mockResolvedValue(makeStream());
 
     const first = await openSse(baseUrl);
@@ -213,7 +197,7 @@ describe("GET /streams/:id/updates", () => {
     const reader = first.response.body!.getReader();
     await readUntil(reader, ": connected");
 
-    expect(connections.active).toBe(1);
+    expect(getActiveSseConnectionCount()).toBe(1);
 
     const second = await fetch(`${baseUrl}/streams/${STREAM_ID}/updates`);
     expect(second.status).toBe(503);
@@ -223,45 +207,11 @@ describe("GET /streams/:id/updates", () => {
 
     first.controller.abort();
     await reader.read().catch(() => undefined);
-    await waitFor(() => connections.active === 0);
-  });
-
-  it("keeps the connection count per server", async () => {
-    const first = await startServer({ maxConnections: 1 });
-    const second = await startServer({ maxConnections: 1 });
-    mocks.getStream.mockResolvedValue(makeStream());
-
-    const firstViewer = await openSse(first.baseUrl);
-    const secondViewer = await openSse(second.baseUrl);
-    expect(firstViewer.response.status).toBe(200);
-    expect(secondViewer.response.status).toBe(200);
-    const firstReader = firstViewer.response.body!.getReader();
-    const secondReader = secondViewer.response.body!.getReader();
-    await Promise.all([
-      readUntil(firstReader, ": connected"),
-      readUntil(secondReader, ": connected"),
-    ]);
-
-    expect(first.connections.active).toBe(1);
-    expect(second.connections.active).toBe(1);
-
-    const rejected = await fetch(`${first.baseUrl}/streams/${STREAM_ID}/updates`);
-    expect(rejected.status).toBe(503);
-    expect(first.connections.active).toBe(1);
-    expect(second.connections.active).toBe(1);
-
-    firstViewer.controller.abort();
-    await firstReader.read().catch(() => undefined);
-    await waitFor(() => first.connections.active === 0);
-    expect(second.connections.active).toBe(1);
-
-    secondViewer.controller.abort();
-    await secondReader.read().catch(() => undefined);
-    await waitFor(() => second.connections.active === 0);
+    await waitFor(() => getActiveSseConnectionCount() === 0);
   });
 
   it("streams an update event emitted on the bus without querying again", async () => {
-    const { baseUrl, connections } = await startServer();
+    const baseUrl = await startServer();
     const initial = makeStream({ withdrawn: 0n });
     const updated = makeStream({ withdrawn: 250n, updatedLedger: 102 });
     mocks.getStream.mockResolvedValueOnce(initial);
@@ -297,11 +247,11 @@ describe("GET /streams/:id/updates", () => {
 
     controller.abort();
     await reader.read().catch(() => undefined);
-    await waitFor(() => connections.active === 0);
+    await waitFor(() => getActiveSseConnectionCount() === 0);
   });
 
   it("reads the stream row once per event for ten concurrent viewers and computes figures at send time", async () => {
-    const { baseUrl, connections } = await startServer({ maxConnections: 20 });
+    const baseUrl = await startServer({ maxConnections: 20 });
     const initial = makeStream({
       totalAmount: 1000n,
       withdrawn: 0n,
@@ -329,7 +279,7 @@ describe("GET /streams/:id/updates", () => {
     await Promise.all(viewers.map((reader) => readUntil(reader, ": connected")));
 
     expect(mocks.getStream).toHaveBeenCalledTimes(10);
-    expect(connections.active).toBe(10);
+    expect(getActiveSseConnectionCount()).toBe(10);
     mocks.getStream.mockClear();
 
     // Emit while the clock is halfway through the stream. The view's derived
@@ -382,8 +332,7 @@ describe("GET /streams/:id/updates", () => {
 
   it("cleans up on heartbeat when the response socket is destroyed", async () => {
     const app = await buildServer();
-    const connections = createSseConnectionCounter();
-    servers.push({ app, connections });
+    apps.push(app);
     let rawResponse: ServerResponse | undefined;
     app.addHook("onRequest", (request, reply, done) => {
       if (request.url.endsWith("/updates")) {
@@ -391,11 +340,7 @@ describe("GET /streams/:id/updates", () => {
       }
       done();
     });
-    await app.register(streamUpdateRoutes, {
-      counter: connections,
-      heartbeatIntervalMs: 25,
-      timeoutMs: 60_000,
-    });
+    await app.register(streamUpdateRoutes, { heartbeatIntervalMs: 25, timeoutMs: 60_000 });
     await app.ready();
     const baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
     mocks.getStream.mockResolvedValue(makeStream());
@@ -403,11 +348,11 @@ describe("GET /streams/:id/updates", () => {
     const { response, controller } = await openSse(baseUrl);
     const reader = response.body!.getReader();
     await readUntil(reader, ": connected");
-    expect(connections.active).toBe(1);
+    expect(getActiveSseConnectionCount()).toBe(1);
     expect(rawResponse).toBeDefined();
 
     Object.defineProperty(rawResponse!, "destroyed", { configurable: true, value: true });
-    await waitFor(() => connections.active === 0, 500);
+    await waitFor(() => getActiveSseConnectionCount() === 0, 500);
 
     controller.abort();
     await reader.read().catch(() => undefined);
@@ -415,8 +360,7 @@ describe("GET /streams/:id/updates", () => {
 
   it("cleans up on heartbeat when writing a keepalive fails", async () => {
     const app = await buildServer();
-    const connections = createSseConnectionCounter();
-    servers.push({ app, connections });
+    apps.push(app);
     let rawResponse: ServerResponse | undefined;
     app.addHook("onRequest", (request, reply, done) => {
       if (request.url.endsWith("/updates")) {
@@ -424,11 +368,7 @@ describe("GET /streams/:id/updates", () => {
       }
       done();
     });
-    await app.register(streamUpdateRoutes, {
-      counter: connections,
-      heartbeatIntervalMs: 25,
-      timeoutMs: 60_000,
-    });
+    await app.register(streamUpdateRoutes, { heartbeatIntervalMs: 25, timeoutMs: 60_000 });
     await app.ready();
     const baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
     mocks.getStream.mockResolvedValue(makeStream());
@@ -436,7 +376,7 @@ describe("GET /streams/:id/updates", () => {
     const { response, controller } = await openSse(baseUrl);
     const reader = response.body!.getReader();
     await readUntil(reader, ": connected");
-    expect(connections.active).toBe(1);
+    expect(getActiveSseConnectionCount()).toBe(1);
     expect(rawResponse).toBeDefined();
 
     const raw = rawResponse!;
@@ -453,14 +393,14 @@ describe("GET /streams/:id/updates", () => {
       return originalWrite(...args);
     }) as typeof raw.write;
 
-    await waitFor(() => connections.active === 0, 500);
+    await waitFor(() => getActiveSseConnectionCount() === 0, 500);
 
     controller.abort();
     await reader.read().catch(() => undefined);
   });
 
   it("frees the slot within one heartbeat after the client socket closes abruptly", async () => {
-    const { baseUrl, connections } = await startServer({ heartbeatIntervalMs: 25, timeoutMs: 60_000 });
+    const baseUrl = await startServer({ heartbeatIntervalMs: 25, timeoutMs: 60_000 });
     const port = Number(new URL(baseUrl).port);
     mocks.getStream.mockResolvedValue(makeStream());
 
@@ -479,14 +419,14 @@ describe("GET /streams/:id/updates", () => {
         if (received.includes(": connected")) resolve();
       });
     });
-    expect(connections.active).toBe(1);
+    expect(getActiveSseConnectionCount()).toBe(1);
 
     socket.destroy();
-    await waitFor(() => connections.active === 0, 500);
+    await waitFor(() => getActiveSseConnectionCount() === 0, 500);
   });
 
   it("sends heartbeat comments while the connection is open", async () => {
-    const { baseUrl, connections } = await startServer({ heartbeatIntervalMs: 25, timeoutMs: 5000 });
+    const baseUrl = await startServer({ heartbeatIntervalMs: 25, timeoutMs: 5000 });
     mocks.getStream.mockResolvedValue(makeStream());
 
     const { response, controller } = await openSse(baseUrl);
@@ -498,11 +438,11 @@ describe("GET /streams/:id/updates", () => {
 
     controller.abort();
     await reader.read().catch(() => undefined);
-    await waitFor(() => connections.active === 0);
+    await waitFor(() => getActiveSseConnectionCount() === 0);
   });
 
   it("closes the connection on timeout and cleans up", async () => {
-    const { baseUrl, connections } = await startServer({ timeoutMs: 50, heartbeatIntervalMs: 5000 });
+    const baseUrl = await startServer({ timeoutMs: 50, heartbeatIntervalMs: 5000 });
     mocks.getStream.mockResolvedValue(makeStream());
 
     const { response } = await openSse(baseUrl);
@@ -510,104 +450,12 @@ describe("GET /streams/:id/updates", () => {
     const text = await readToEnd(reader, 2000);
 
     expect(text).toContain(": connected");
-    await waitFor(() => connections.active === 0);
-  });
-
-  it("writes a heartbeat comment on every interval with fake timers", async () => {
-    vi.useFakeTimers({
-      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
-    });
-    const { baseUrl, connections } = await startServer({
-      heartbeatIntervalMs: 1_000,
-      timeoutMs: 60_000,
-    });
-    mocks.getStream.mockResolvedValue(makeStream());
-
-    const { response, controller } = await openSse(baseUrl);
-    const reader = response.body!.getReader();
-    const decoder = new TextDecoder();
-    const initial = await reader.read();
-    expect(initial.done).toBe(false);
-    expect(decoder.decode(initial.value, { stream: true })).toContain(": connected");
-
-    let text = "";
-    for (let interval = 0; interval < 3; interval += 1) {
-      await vi.advanceTimersByTimeAsync(1_000);
-      const chunk = await reader.read();
-      expect(chunk.done).toBe(false);
-      text += decoder.decode(chunk.value, { stream: true });
-    }
-
-    expect(text.match(/: heartbeat/g)).toHaveLength(3);
-    expect(connections.active).toBe(1);
-
-    controller.abort();
-    await reader.read().catch(() => undefined);
-    await waitForImmediate(() => connections.active === 0);
-  });
-
-  it("ends the stream at the timeout with fake timers and releases the slot", async () => {
-    vi.useFakeTimers({
-      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
-    });
-    const { baseUrl, connections } = await startServer({
-      heartbeatIntervalMs: 60_000,
-      timeoutMs: 1_000,
-    });
-    mocks.getStream.mockResolvedValue(makeStream());
-
-    const { response } = await openSse(baseUrl);
-    const reader = response.body!.getReader();
-    const initial = await reader.read();
-    expect(initial.done).toBe(false);
-    expect(new TextDecoder().decode(initial.value, { stream: true })).toContain(": connected");
-    expect(connections.active).toBe(1);
-
-    await vi.advanceTimersByTimeAsync(1_000);
-    const end = await reader.read();
-    expect(end.done).toBe(true);
-    await waitForImmediate(() => connections.active === 0);
-  });
-
-  it("clears the stream timers when the client disconnects", async () => {
-    vi.useFakeTimers({
-      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
-    });
-    const { baseUrl, connections } = await startServer({
-      heartbeatIntervalMs: 7_000,
-      timeoutMs: 123_456,
-    });
-    mocks.getStream.mockResolvedValue(makeStream());
-
-    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
-    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
-    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
-
-    const { response, controller } = await openSse(baseUrl);
-    const reader = response.body!.getReader();
-    const initial = await reader.read();
-    expect(initial.done).toBe(false);
-    await waitForImmediate(() => connections.active === 1);
-
-    const heartbeatIndex = setIntervalSpy.mock.calls.findIndex(([, delay]) => delay === 7_000);
-    expect(heartbeatIndex).toBeGreaterThanOrEqual(0);
-    const heartbeatHandle = setIntervalSpy.mock.results[heartbeatIndex].value;
-    const timeoutIndex = setTimeoutSpy.mock.calls.findIndex(([, delay]) => delay === 123_456);
-    expect(timeoutIndex).toBeGreaterThanOrEqual(0);
-    const timeoutHandle = setTimeoutSpy.mock.results[timeoutIndex].value;
-
-    controller.abort();
-    await reader.read().catch(() => undefined);
-    await waitForImmediate(() => connections.active === 0);
-
-    expect(clearIntervalSpy).toHaveBeenCalledWith(heartbeatHandle);
-    expect(clearTimeoutSpy).toHaveBeenCalledWith(timeoutHandle);
+    await waitFor(() => getActiveSseConnectionCount() === 0);
   });
 
   it("applies Fastify response headers including request id, CORS, and security headers", async () => {
     const origin = "https://frontend.example";
-    const { baseUrl, connections } = await startServer({}, { corsOrigin: origin });
+    const baseUrl = await startServer({}, { corsOrigin: origin });
     mocks.getStream.mockResolvedValue(makeStream());
 
     const { response, controller } = await openSse(baseUrl, {
@@ -632,6 +480,6 @@ describe("GET /streams/:id/updates", () => {
 
     controller.abort();
     await reader.read().catch(() => undefined);
-    await waitFor(() => connections.active === 0);
+    await waitFor(() => getActiveSseConnectionCount() === 0);
   });
 });

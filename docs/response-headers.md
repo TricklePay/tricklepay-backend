@@ -21,7 +21,6 @@ read back out of `src/routes/*.ts`, `src/health-routes.ts`,
 | `GET /streams/:id` (also `HEAD`) | `public, max-age=30` | `"<updatedLedger>"`, or `"<updatedLedger>-<at>"` with `?at=` | — | Yes — 400/404 carry neither |
 | `GET /streams/:id/events` | `public, max-age=30` | — | — | Yes — 400/404 carry neither |
 | `GET /streams/:id/schedule` | `public, max-age=30` | `"<updatedLedger>-schedule-<points>"` | — | Yes — 400/404 carry neither |
-| `GET /streams/:id/updates` | `no-cache, no-transform` | — | `Content-Type: text/event-stream`, `X-Accel-Buffering: no` | Yes — 400/404/503 return ordinary JSON errors |
 | `GET /accounts/:address/summary` | `public, max-age=30` | — | — | Yes — 400 carries neither |
 | `GET /tokens` | `public, max-age=30` | — | — | Always 200 |
 | `GET /metrics` | — | — | `Content-Type: text/plain; version=0.0.4; charset=utf-8` | — |
@@ -39,24 +38,6 @@ described in their own sections below, rather than by the route.
 `/docs`, `/docs/json`, and `/docs/yaml` aren't listed — their caching headers
 are `@fastify/swagger-ui`'s defaults. They do carry the security headers below,
 because those are registered globally before the docs plugin.
-
-## Server-sent events headers
-
-`GET /streams/:id/updates` takes over the response socket for a
-`text/event-stream`, so it sets its framing and buffering headers explicitly:
-
-| Header | Value | Why |
-| --- | --- | --- |
-| `Content-Type` | `text/event-stream` | Declares the SSE framing (`event:` and `data:` lines). |
-| `Cache-Control` | `no-cache, no-transform` | Prevents intermediaries from caching or rewriting the stream. |
-| `X-Accel-Buffering` | `no` | Asks nginx and similar proxies to forward each chunk immediately instead of buffering it. |
-| `x-request-id` | request id | Copied from Fastify's reply headers so streamed responses remain traceable. |
-
-The endpoint does **not** set `Connection: keep-alive`. `Connection` is a
-hop-by-hop header and is forbidden in HTTP/2 responses, and Node already keeps
-HTTP/1.1 connections alive according to the server's keep-alive settings. A
-proxy that speaks HTTP/2 to clients therefore receives a valid response
-without having to strip it.
 
 ## Security headers
 

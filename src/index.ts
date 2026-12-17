@@ -18,7 +18,7 @@ import { statusRoutes } from "./routes/status.js";
 
 import { streamRoutes } from "./routes/streams.js";
 
-import { streamUpdateRoutes, createSseConnectionCounter } from "./routes/stream-updates.js";
+import { streamUpdateRoutes } from "./routes/stream-updates.js";
 
 import { buildServer } from "./server.js";
 
@@ -37,14 +37,13 @@ async function main(): Promise<void> {
   validateStartLedger(config.startLedger, chainHead.sequence);
 
   const app = await buildServer(config);
-  const sseConnections = createSseConnectionCounter();
   
   // Register v1 routes (stable API under /v1 prefix)
   await app.register(
     async (v1Instance) => {
       await v1Instance.register(rootRoutes(config));
       await v1Instance.register(streamRoutes, { summaryCacheTtlMs: config.summaryCacheTtlMs });
-      await v1Instance.register(streamUpdateRoutes, { counter: sseConnections });
+      await v1Instance.register(streamUpdateRoutes);
       await v1Instance.register(statusRoutes, { startLedger: config.startLedger, poller: null as any });
       await v1Instance.register(metricsRoutes, { token: config.metricsToken });
     },
@@ -56,7 +55,7 @@ async function main(): Promise<void> {
   // Register unversioned routes (deprecated aliases for backwards compatibility)
   await app.register(rootRoutes(config));
   await app.register(streamRoutes, { summaryCacheTtlMs: config.summaryCacheTtlMs });
-  await app.register(streamUpdateRoutes, { counter: sseConnections });
+  await app.register(streamUpdateRoutes);
   await app.register(statusRoutes, { startLedger: config.startLedger, poller });
   await app.register(metricsRoutes, { token: config.metricsToken });
   await app.register(adminRoutes(config));
