@@ -155,7 +155,7 @@ describe("Poller", () => {
   });
 
   it("ignores unknown event kinds without recording a failure", async () => {
-    chain.getContractEvents.mockResolvedValue(pageOf(captured.events.slice(4)));
+    chain.getContractEvents.mockResolvedValue(pageOf(captured.events.slice(4, 6)));
 
     await pollOnce({ startLedger: 56000000 });
 
