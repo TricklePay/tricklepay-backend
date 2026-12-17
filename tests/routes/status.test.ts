@@ -68,6 +68,7 @@ describe("GET /status", () => {
     expect(await getStatus(55999500)).toEqual({
       indexer: {
         initialized: true,
+        running: false,
         consecutiveFailures: 0,
         nextPollAt: null,
         startLedger: 55999500,
@@ -120,6 +121,7 @@ describe("GET /status", () => {
     expect(await getStatus()).toEqual({
       indexer: {
         initialized: false,
+        running: false,
         consecutiveFailures: 0,
         nextPollAt: null,
         startLedger: 0,

@@ -7,12 +7,11 @@
 // leave the server (#74).
 // ---------------------------------------------------------------------------
 
-import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyError, FastifyInstance } from "fastify";
 
 import { QueryTimeoutError } from "./db.js";
-import { errorCodeForStatus, redactErrorMessage } from "./error-redaction.js";
+import { errorCodeForStatus, redactErrorMessage, type ApiErrorCode } from "./error-redaction.js";
 import { sendError } from "./lib/response.js";
-import { REQUEST_ID_HEADER } from "./request-id.js";
 
 const DB_UNAVAILABLE_RETRY_AFTER_SECONDS = "30";
 const GENERIC_SERVER_ERROR_MESSAGE = "internal server error";
@@ -37,28 +36,23 @@ function resolveStatusCode(err: FastifyError): number {
   return 500;
 }
 
-function resolveErrorCode(err: FastifyError, statusCode: number): string {
-  if (typeof err.code === "string" && err.code.trim().length > 0) {
-    return err.code;
+const API_ERROR_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
+  "VALIDATION_ERROR",
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "CONFLICT",
+  "RATE_LIMITED",
+  "SERVICE_UNAVAILABLE",
+  "REQUEST_ERROR",
+  "INTERNAL_SERVER_ERROR",
+]);
+
+function resolveErrorCode(err: FastifyError, statusCode: number): ApiErrorCode {
+  if (typeof err.code === "string" && API_ERROR_CODES.has(err.code)) {
+    return err.code as ApiErrorCode;
   }
   return errorCodeForStatus(statusCode);
-}
-
-function sendErrorResponse(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  statusCode: number,
-  code: string,
-  error: string,
-): void {
-  if (request.id) {
-    void reply.header(REQUEST_ID_HEADER, request.id);
-  }
-  void reply.status(statusCode).send({
-    code,
-    error,
-    requestId: request.id,
-  });
 }
 
 /**
@@ -78,30 +72,16 @@ export function registerErrorHandlers(app: FastifyInstance): void {
       return;
     }
 
-
     if (isDatabaseUnavailableError(err)) {
       request.log.error({ err, requestId: request.id }, "database unavailable");
-      void reply.header("Retry-After", DB_UNAVAILABLE_RETRY_AFTER_SECONDS);
-      sendErrorResponse(
-        request,
+      reply.header("Retry-After", DB_UNAVAILABLE_RETRY_AFTER_SECONDS);
+      sendError(
         reply,
+        request,
         503,
         "SERVICE_UNAVAILABLE",
         GENERIC_SERVER_ERROR_MESSAGE,
       );
-
-    const isDatabaseError =
-      err instanceof QueryTimeoutError ||
-      (typeof err.message === "string" &&
-        /Can't reach database server|P1001|ECONNREFUSED.*5432|connect ECONNREFUSED/i.test(
-          err.message,
-        ));
-
-    if (isDatabaseError) {
-      request.log.error({ err }, "database unavailable");
-      void reply.header("Retry-After", "30");
-      sendError(reply, request, 503, "SERVICE_UNAVAILABLE", "internal server error");
-
       return;
     }
 
@@ -110,48 +90,32 @@ export function registerErrorHandlers(app: FastifyInstance): void {
 
     if (statusCode >= 500) {
       request.log.error({ err, requestId: request.id }, "request failed");
-      sendErrorResponse(request, reply, statusCode, code, GENERIC_SERVER_ERROR_MESSAGE);
+      sendError(reply, request, statusCode, code, GENERIC_SERVER_ERROR_MESSAGE);
       return;
     }
 
-
+    const rawMessage = typeof err.message === "string" ? err.message : "";
     const safeMessage =
-      typeof err.message === "string" && err.message.trim().length > 0
-        ? redactErrorMessage(err.message)
+      rawMessage.trim().length > 0
+        ? redactErrorMessage(rawMessage)
         : GENERIC_SERVER_ERROR_MESSAGE;
 
-    sendErrorResponse(request, reply, statusCode, code, safeMessage);
-
-    const message =
-      statusCode >= 500
-        ? "internal server error"
-        : redactErrorMessage(err.message);
-    sendError(reply, request, statusCode, errorCodeForStatus(statusCode), message);
-
+    sendError(reply, request, statusCode, code, safeMessage);
   });
 
   // Unmatched routes bypass the error handler, so they get their own handler
   // with the request id attached like every other error response.
   app.setNotFoundHandler((request, reply) => {
-
     if (reply.sent) {
       return;
     }
     const safeUrl = redactErrorMessage(request.url);
-    sendErrorResponse(
-      request,
-      reply,
-      404,
-      errorCodeForStatus(404),
-      `Route ${request.method} ${safeUrl} not found`,
-
     sendError(
       reply,
       request,
       404,
       errorCodeForStatus(404),
-      `Route ${request.method} ${request.url} not found`,
-
+      `Route ${request.method} ${safeUrl} not found`,
     );
   });
 }

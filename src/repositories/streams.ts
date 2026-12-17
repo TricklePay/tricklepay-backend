@@ -98,7 +98,7 @@ export interface StreamFilter {
   token?: string;
   cancelled?: boolean;
   status?: "pending" | "streaming" | "completed" | "cancelled";
-  cursor?: string;
+  cursor?: string | bigint;
   limit?: number;
   offset?: number;
   minAmount?: bigint;
@@ -433,7 +433,13 @@ function whereFromFilter(filter: StreamFilter, now?: bigint): Prisma.StreamWhere
   }
 
   // Handle cursor-based pagination with sort awareness
-  if (filter.cursor) {
+  if (typeof filter.cursor === "bigint") {
+    const sortDirection = filter.sortDirection ?? "desc";
+    where.streamId = {
+      ...(where.streamId as Prisma.BigIntFilter | undefined),
+      ...(sortDirection === "desc" ? { lt: filter.cursor } : { gt: filter.cursor }),
+    };
+  } else if (filter.cursor) {
     const cursorData = decodeCursor(filter.cursor);
     if (cursorData) {
       const sortKey = filter.sortKey ?? cursorData.sortKey ?? "streamId";

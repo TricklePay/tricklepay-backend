@@ -86,7 +86,7 @@ describe("decodeEvent (#818, #819, #820, #821)", () => {
     expect(() => decodeEvent(missingTopic)).toThrow(InvalidEventError);
   });
 
-  it("decodes withdrawn destination and falls back to recipient for older events", () => {
+  it("decodes withdrawn destination and rejects missing destination", () => {
     const withDestination = makeEvent(
       [sym("withdrawn"), Address.fromString(RECIPIENT).toScVal()],
       xdr.ScVal.scvMap([
@@ -109,12 +109,7 @@ describe("decodeEvent (#818, #819, #820, #821)", () => {
         new xdr.ScMapEntry({ key: sym("id"), val: xdr.ScVal.scvU64(xdr.Uint64.fromString("42")) }),
       ]),
     );
-    expect(decodeEvent(legacyWithoutDestination)).toMatchObject({
-      kind: "withdrawn",
-      recipient: RECIPIENT,
-      destination: RECIPIENT,
-      amount: 100n,
-    });
+    expect(() => decodeEvent(legacyWithoutDestination)).toThrow(InvalidEventError);
   });
 
   it("decodes created_at and reference on created events and rejects >64 byte references", () => {

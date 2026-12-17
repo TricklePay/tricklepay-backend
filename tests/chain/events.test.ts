@@ -52,8 +52,8 @@ describe("decodeEvent", () => {
       startTime: 1735689600n,
       endTime: 1767225600n,
       cliffTime: 1740000000n,
-      chainCreatedAt: null,
-      reference: null,
+      chainCreatedAt: 1762161262n,
+      reference: Uint8Array.from([105, 110, 118, 111, 105, 99, 101, 45, 52, 50]),
       id: "0241050272077447168-0000000001",
       ledger: 56123890,
       closedAt: 1762161262n, // 2025-11-03T09:14:22Z
@@ -164,7 +164,6 @@ describe("decodeEvent", () => {
       "chainCreatedAt",
       "cliffTime",
       "closedAt",
-      "createdAt",
       "endTime",
       "id",
       "kind",

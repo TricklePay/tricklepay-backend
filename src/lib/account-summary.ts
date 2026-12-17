@@ -52,13 +52,15 @@ export function summarizeAccountStreams(
   for (const stream of streams) {
     const streamTotal = toNonNegativeBigInt(stream.totalAmount, "stream.totalAmount");
     const streamWithdrawn = toNonNegativeBigInt(stream.withdrawn, "stream.withdrawn");
-    const streamVested = vestedAmount(
-      streamTotal,
-      stream.startTime,
-      stream.endTime,
-      stream.cliffTime,
-      now,
-    );
+    const streamVested = stream.cancelled
+      ? streamTotal
+      : vestedAmount(
+          streamTotal,
+          stream.startTime,
+          stream.endTime,
+          stream.cliffTime,
+          now,
+        );
     const streamWithdrawable = withdrawableAmount(streamVested, streamWithdrawn);
 
     totalAmount += streamTotal;

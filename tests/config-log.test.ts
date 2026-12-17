@@ -38,10 +38,12 @@ const CONFIG: Config = {
 // field to `Config` without deciding how it is logged fails here as well as in
 // the type checker.
 const EXPECTED_FIELDS = [
+  "adminToken",
   "bodyLimit",
   "compressionThresholdBytes",
   "connectionTimeoutMs",
   "contractId",
+  "corsOrigin",
   "databaseUrl",
   "enableDocsUi",
   "host",

@@ -38,6 +38,8 @@ import { createRateLimiterHook } from "./rate-limiter.js";
 
 import { errorCodeForStatus } from "./error-redaction.js";
 
+import { ifNoneMatchMatches } from "./lib/etag.js";
+
 import { requestSignalStorage } from "./lib/request-context.js";
 
 import { registerErrorHandlers } from "./error-handlers.js";
@@ -255,9 +257,22 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
   // every error response.
   registerErrorHandlers(app);
 
-  const configuredCorsOrigin = config?.corsOrigin;
-  const corsOrigin =
-    configuredCorsOrigin === undefined
+  let configuredCorsOrigin = config?.corsOrigin;
+  let corsDisabled = false;
+  if (
+    (config === undefined || !Object.prototype.hasOwnProperty.call(config, "corsOrigin")) &&
+    Object.prototype.hasOwnProperty.call(process.env, "CORS_ORIGIN")
+  ) {
+    const rawCorsOrigin = process.env.CORS_ORIGIN ?? "";
+    if (rawCorsOrigin.trim() === "") {
+      corsDisabled = true;
+    } else {
+      configuredCorsOrigin = rawCorsOrigin.trim();
+    }
+  }
+  const corsOrigin = corsDisabled
+    ? false
+    : configuredCorsOrigin === undefined
       ? true
       : (origin: string | undefined, cb: (err: Error | null, allow: boolean) => void) => {
           cb(null, !origin || origin === configuredCorsOrigin);
@@ -281,6 +296,37 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
       "X-Indexer-Lag-Ledgers",
       "X-Data-Stale",
     ],
+  });
+
+  // Responses vary by Accept-Encoding whenever compression may apply, and a
+  // matching If-None-Match validator short-circuits to 304 before the body is
+  // compressed. Doing this before the compress onSend hook keeps the ETag and
+  // conditional semantics identical across gzip, brotli and identity.
+  app.addHook("onSend", async (request, reply, payload) => {
+    const varyHeader = reply.getHeader("vary");
+    const varyValues = (Array.isArray(varyHeader) ? varyHeader : String(varyHeader ?? "").split(","))
+      .map((value) => String(value).trim())
+      .filter(Boolean);
+    if (!varyValues.some((value) => value.toLowerCase() === "accept-encoding")) {
+      varyValues.push("Accept-Encoding");
+    }
+    reply.header("Vary", varyValues.join(", "));
+
+    if (
+      (request.method === "GET" || request.method === "HEAD") &&
+      reply.statusCode === 200
+    ) {
+      const etag = reply.getHeader("etag");
+      if (
+        typeof etag === "string" &&
+        ifNoneMatchMatches(request.headers["if-none-match"], etag)
+      ) {
+        reply.code(304);
+        reply.removeHeader("content-length");
+        return "";
+      }
+    }
+    return payload;
   });
 
   // Compress responses at or above the configured threshold when the client

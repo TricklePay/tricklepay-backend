@@ -5,7 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { sendError } from "../../lib/response.js";
 import { ifNoneMatchMatches, weakEtagFromBody } from "../../lib/etag.js";
 import { serializeStreamsCsv, STREAM_CSV_COLUMNS, wantsCsvResponse } from "../../lib/csv.js";
-import { parsePagination } from "../../lib/pagination.js";
+import { PaginationValidationError, parsePagination } from "../../lib/pagination.js";
 import { mapStreamResponse, parseFields } from "../../lib/stream-view.js";
 import { parseStreamId } from "../../lib/stream-id.js";
 import {
@@ -49,6 +49,7 @@ interface ListStreamsQuery {
   sort?: string;
   sortDirection?: "asc" | "desc";
   fields?: string;
+  format?: "csv" | "json";
   reference?: string;
 }
 
@@ -56,6 +57,7 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
   app.get<{ Querystring: ListStreamsQuery }>(
     "/streams",
     {
+      attachValidation: true,
       schema: {
         summary: "List streams",
         description:
@@ -168,6 +170,11 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
               description: "Comma-separated list of fields to include in each stream object. Valid fields: id, sender, recipient, token, totalAmount, withdrawn, vested, withdrawable, locked, progress, startTime, endTime, cliffTime, cancelled, status, createdLedger, updatedLedger. Omit to return all fields.",
               examples: ["id,status,withdrawable"],
             },
+            format: {
+              type: "string",
+              enum: ["json", "csv"],
+              description: "Response format. Overrides the Accept header when present.",
+            },
             reference: {
               type: "string",
               description:
@@ -187,17 +194,41 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
       },
     },
     async (request, reply) => {
+      if (request.validationError) {
+        return sendError(
+          reply,
+          request,
+          400,
+          "VALIDATION_ERROR",
+          request.validationError.message,
+        );
+      }
       const query = request.query;
 
-      const { limit, offset } = parsePagination(query);
+      let limit: number;
+      let offset: number;
+      try {
+        ({ limit, offset } = parsePagination(query));
+      } catch (err) {
+        if (err instanceof PaginationValidationError) {
+          return sendError(reply, request, 400, "VALIDATION_ERROR", err.message);
+        }
+        throw err;
+      }
 
-      let cursor: string | undefined;
+      let cursor: string | bigint | undefined;
       if (query.cursor !== undefined) {
         const decoded = decodeCursor(query.cursor);
         if (decoded === null) {
           return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid cursor");
         }
-        cursor = query.cursor;
+        const encodedSortData =
+          decoded.sortKey !== undefined ||
+          decoded.sortDirection !== undefined ||
+          decoded.sortValue !== undefined;
+        const hasSortQuery = query.sort !== undefined || query.sortDirection !== undefined;
+        cursor =
+          encodedSortData || hasSortQuery ? query.cursor : decoded.streamId;
       }
 
       // Validate and parse sort parameters
@@ -242,7 +273,7 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         token?: string;
         cancelled?: boolean;
         status?: "pending" | "streaming" | "completed" | "cancelled";
-        cursor?: string;
+        cursor?: string | bigint;
         minAmount?: bigint;
         maxAmount?: bigint;
         reference?: Uint8Array;
@@ -266,7 +297,7 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
       }
       for (const field of ["sender", "recipient", "token"] as const) {
         const raw = query[field];
-        if (!raw) continue;
+        if (raw === undefined) continue;
         const normalized = normalizeAddress(raw);
         if (!normalized) {
           return sendError(reply, request, 400, "VALIDATION_ERROR", `invalid ${field} address`);
