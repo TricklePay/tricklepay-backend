@@ -26,6 +26,59 @@ as soon as an advisory is published, and does not count towards the limit. This
 requires "Dependabot security updates" to be enabled under the repository's
 *Code security* settings.
 
+## GitHub Actions pins
+
+Every remote `uses:` reference in `.github/workflows/` and `.github/actions/`
+points at a full 40-character commit SHA, with the release tag in a comment:
+
+```yaml
+- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+```
+
+A tag can be moved or compromised, so pinning the commit fixes exactly what
+runs with the repository's token until someone deliberately updates it.
+Keep the comment as the exact release tag (not just the major version) so a
+reviewer can see what the SHA corresponds to; local composite actions
+(`./...`) need no pin.
+
+Dependabot keeps the pins current: the weekly `github-actions` update group
+rewrites the SHA and its tag comment in one pull request (see
+[`.github/dependabot.yml`](../.github/dependabot.yml)). Review that pull
+request like any other.
+
+Two checks catch a tag reference being added:
+
+- `scripts/check-action-pins.mjs`, run by the `zizmor` job in
+  [`workflow-security.yml`](../.github/workflows/workflow-security.yml),
+  scans `.github/workflows/` and `.github/actions/` and fails the workflow
+  with a file/line annotation when a remote `uses:` line is not a
+  40-character SHA or is missing an exact version comment.
+- [zizmor](https://docs.zizmor.sh) runs in the same job with the
+  `unpinned-uses` policy set to `hash-pin` in
+  [`.zizmor.yml`](../.zizmor.yml).
+
+## Package signatures
+
+The `package-signatures` job in
+[`audit.yml`](../.github/workflows/audit.yml) installs dependencies with
+`npm ci --ignore-scripts` and then runs `npm audit signatures`. That command
+verifies the registry signature of every installed package and its provenance
+attestation where one exists, so a tampered registry response or a package
+published outside its maintainers' release pipeline fails the job. It runs in
+the dependency workflow rather than in every CI job because it checks the
+lockfile's packages, not the application code.
+
+### Known packages without signatures
+
+Packages confirmed to legitimately lack a registry signature or provenance
+attestation must be listed here with the reason and a link before they are
+accepted. Remove the entry once the publisher signs its releases; do not
+disable the job.
+
+| Package | Version | Reason |
+| --- | --- | --- |
+| _None_ | — | As of 2026-12-17, `npm audit signatures` reports all 343 installed packages with verified registry signatures and 79 with verified attestations. |
+
 ## Canary build
 
 [`.github/workflows/canary.yml`](../.github/workflows/canary.yml) runs every

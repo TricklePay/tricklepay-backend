@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           retries: 3
           script: |
@@ -69,9 +69,11 @@ jobs:
               "migration-check (Postgres 17)",
               "coverage",
               "sbom",
+              "licenses",
               "Lint Dockerfile (hadolint)",
               "Build and health check",
               "Vulnerability scan",
+              "Configuration scan (Trivy)",
               "Analyze",
             ];
 

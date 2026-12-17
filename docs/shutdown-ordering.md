@@ -34,7 +34,9 @@ The sequence is strictly ordered in [`src/index.ts`](../src/index.ts) to guarant
 
 ### Step 2: Close the HTTP Server (`await app.close()`)
 - **Action**: Instructs Fastify to close its listening sockets so no new incoming TCP connections are accepted. Fastify allows all active, in-flight HTTP requests to complete and send their responses to clients.
+- **Open SSE streams**: `GET /streams/:id/updates` handlers stay open until the client disconnects, the idle timeout fires, or the process exits. `createShutdown` alone would have to wait for that timeout. The route plugin registers a `preClose` hook — which runs before Fastify calls `server.close()` — that ends every open event-stream response and closes its keep-alive socket, so `app.close()` resolves promptly even while viewers are connected. Clients observe the stream end and can reconnect to a healthy instance.
 - **Why Second?**: Halting new traffic stops new database queries from being spawned, while allowing pending client queries to resolve against the database while it is still open.
+- **Bound on the wait**: Only non-SSE in-flight requests can extend this step, and they remain bounded by `REQUEST_TIMEOUT_MS`.
 
 ### Step 3: Disconnect the Database Pool (`await disconnect()`)
 - **Action**: Calls `prisma.$disconnect()` to gracefully drain all open connections in the PostgreSQL client pool.

@@ -745,6 +745,49 @@ describe("Poller", () => {
     expect(indexerState.saveIndexerPosition).toHaveBeenCalled();
   });
 
+  it("applies valid events and records only the malformed event from a mixed page", async () => {
+    const validCreated = captured.events[0];
+    const validWithdrawal = captured.events[1];
+    const malformedBase = captured.events[2];
+    const malformed = {
+      ...malformedBase,
+      id: "malformed-mixed-854",
+      txHash: "mixed-malformed-tx-hash-854",
+      topic: malformedBase.topic.slice(0, 1),
+    } as unknown as rpc.Api.EventResponse;
+    const unknown = captured.events[4];
+
+    chain.getContractEvents.mockResolvedValue(
+      pageOf([validCreated, validWithdrawal, malformed, unknown]),
+    );
+
+    await pollOnce({ startLedger: 56000000 });
+
+    expect(indexer.applyEvent).toHaveBeenCalledTimes(2);
+    expect(indexer.applyEvent.mock.calls.map((call) => call[3].id)).toEqual([
+      validCreated.id,
+      validWithdrawal.id,
+    ]);
+    expect(indexerState.saveIndexerPosition).toHaveBeenCalledWith({
+      cursor: CURSOR,
+      lastLedger: validWithdrawal.ledger,
+      chainLedger: CHAIN_HEAD,
+    });
+    expect(failedEvents.recordFailedEvent).toHaveBeenCalledTimes(1);
+    expect(failedEvents.recordFailedEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: malformed.id,
+        kind: "malformed",
+        streamId: "0",
+        ledger: malformed.ledger,
+        txHash: malformed.txHash,
+      }),
+    );
+    expect(failedEvents.recordFailedEvent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ eventId: unknown.id }),
+    );
+  });
+
   describe("lag warning", () => {
     // A logger that keeps what it writes, so the tests can count the lines
     // rather than trusting that a call to log.warn reached the output.
