@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout PR branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: pr
 
@@ -36,7 +36,7 @@ jobs:
         run: npm run export:openapi ../pr-openapi.json
 
       - name: Checkout base branch (main)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.base_ref || 'main' }}
           path: base
@@ -58,7 +58,7 @@ jobs:
           fi
 
       - name: Install oasdiff
-        uses: oasdiff/oasdiff-action/install@v0.0.3
+        uses: oasdiff/oasdiff-action/install@41e652f7ffbf019204e6ee01cec6221bcc3780e6 # v0.0.3
 
       - name: Run oasdiff breaking check
         id: oasdiff
