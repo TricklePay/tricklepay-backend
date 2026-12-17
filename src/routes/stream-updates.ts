@@ -194,6 +194,10 @@ export async function streamUpdateRoutes(
       let heartbeatHandle: NodeJS.Timeout | null = null;
       let unsubscribe: (() => void) | null = null;
       let cleanedUp = false;
+      let resolveDone: (() => void) | null = null;
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
 
       const cleanup = () => {
         if (cleanedUp) return;
@@ -204,6 +208,8 @@ export async function streamUpdateRoutes(
         unsubscribe?.();
         unsubscribe = null;
         activeConnections -= 1;
+        resolveDone?.();
+        resolveDone = null;
         request.log.info({ streamId: streamId.toString() }, "SSE connection closed");
       };
 
@@ -218,10 +224,32 @@ export async function streamUpdateRoutes(
       // Set initial timeout
       resetTimeout();
 
-      // Send heartbeat comments to keep the connection alive
+      const onHeartbeatFailure = (err: unknown) => {
+        if (cleanedUp) return;
+        request.log.warn({ err, streamId: streamId.toString() }, "SSE heartbeat failed");
+        cleanup();
+        if (!reply.raw.destroyed) {
+          reply.raw.destroy();
+        }
+      };
+
+      // Send heartbeat comments to keep the connection alive. A dead or
+      // unwritable socket is cleaned up here so vanished clients do not keep
+      // timers and connection slots until the idle timeout fires.
       heartbeatHandle = setInterval(() => {
-        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
-          reply.raw.write(": heartbeat\n\n");
+        if (cleanedUp) return;
+        if (reply.raw.destroyed || reply.raw.writableEnded) {
+          cleanup();
+          return;
+        }
+        try {
+          reply.raw.write(": heartbeat\n\n", (err) => {
+            if (err) {
+              onHeartbeatFailure(err);
+            }
+          });
+        } catch (err) {
+          onHeartbeatFailure(err);
         }
       }, heartbeatIntervalMs);
 
@@ -233,32 +261,30 @@ export async function streamUpdateRoutes(
         }
 
         try {
-          // Fetch the current stream state to include live vested/withdrawable amounts
-          getStream({ streamId: update.streamId })
-            .then((currentStream) => {
-              if (cleanedUp || !currentStream || reply.raw.destroyed || reply.raw.writableEnded) {
-                return;
-              }
+          // The event already carries the row written by the indexer, so the
+          // view is derived at send time without a database read per viewer.
+          const view = toView(update.stream);
+          const eventData = {
+            kind: update.kind,
+            stream: view,
+          };
 
-              const view = toView(currentStream);
-              const eventData = {
-                kind: update.kind,
-                stream: view,
-              };
+          // Send SSE event
+          reply.raw.write(`event: update\n`);
+          reply.raw.write(`data: ${JSON.stringify(eventData)}\n\n`, (err) => {
+            if (err) {
+              onHeartbeatFailure(err);
+            }
+          });
 
-              // Send SSE event
-              reply.raw.write(`event: update\n`);
-              reply.raw.write(`data: ${JSON.stringify(eventData)}\n\n`);
-
-              // Reset timeout on each event
-              resetTimeout();
-            })
-            .catch((err) => {
-              request.log.error({ err, streamId: streamId.toString() }, "failed to fetch stream for SSE");
-            });
+          // Reset timeout on each event
+          resetTimeout();
         } catch (err) {
           request.log.error({ err, streamId: streamId.toString() }, "failed to send SSE event");
-          reply.raw.end();
+          cleanup();
+          if (!reply.raw.destroyed) {
+            reply.raw.destroy();
+          }
         }
       });
 
@@ -267,16 +293,12 @@ export async function streamUpdateRoutes(
       request.raw.on("error", cleanup);
       reply.raw.on("close", cleanup);
       reply.raw.on("finish", cleanup);
+      if (reply.raw.destroyed || reply.raw.writableEnded) {
+        cleanup();
+      }
 
-      // Keep the connection open
-      await new Promise<void>((resolve) => {
-        if (reply.raw.destroyed || reply.raw.writableEnded) {
-          resolve();
-          return;
-        }
-        reply.raw.on("close", resolve);
-        reply.raw.on("finish", resolve);
-      });
+      // Keep the connection open until cleanup or disconnect resolves it.
+      await done;
     },
   );
 }

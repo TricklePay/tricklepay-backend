@@ -1,3 +1,6 @@
+import type { ServerResponse } from "node:http";
+import { connect as connectTcp, type Socket } from "node:net";
+
 import type { Stream } from "@prisma/client";
 
 import type { FastifyInstance } from "fastify";
@@ -21,6 +24,7 @@ const { buildServer } = await import("../../src/server.js");
 const STREAM_ID = 42n;
 const apps: FastifyInstance[] = [];
 const controllers: AbortController[] = [];
+const rawSockets: Socket[] = [];
 
 function makeStream(overrides: Partial<Record<keyof Stream | "withdrawn", unknown>> = {}): Stream {
   return {
@@ -141,6 +145,9 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  for (const socket of rawSockets.splice(0)) {
+    socket.destroy();
+  }
   for (const controller of controllers.splice(0)) {
     controller.abort();
   }
@@ -203,13 +210,11 @@ describe("GET /streams/:id/updates", () => {
     await waitFor(() => getActiveSseConnectionCount() === 0);
   });
 
-  it("streams an update event emitted on the bus", async () => {
+  it("streams an update event emitted on the bus without querying again", async () => {
     const baseUrl = await startServer();
     const initial = makeStream({ withdrawn: 0n });
     const updated = makeStream({ withdrawn: 250n, updatedLedger: 102 });
-    mocks.getStream
-      .mockResolvedValueOnce(initial)
-      .mockResolvedValueOnce(updated);
+    mocks.getStream.mockResolvedValueOnce(initial);
 
     const { response, controller } = await openSse(baseUrl);
     expect(response.status).toBe(200);
@@ -238,10 +243,186 @@ describe("GET /streams/:id/updates", () => {
     expect(payload.kind).toBe("withdrawn");
     expect(payload.stream.id).toBe(STREAM_ID.toString());
     expect(payload.stream.withdrawn).toBe("250");
+    expect(mocks.getStream).toHaveBeenCalledTimes(1);
 
     controller.abort();
     await reader.read().catch(() => undefined);
     await waitFor(() => getActiveSseConnectionCount() === 0);
+  });
+
+  it("reads the stream row once per event for ten concurrent viewers and computes figures at send time", async () => {
+    const baseUrl = await startServer({ maxConnections: 20 });
+    const initial = makeStream({
+      totalAmount: 1000n,
+      withdrawn: 0n,
+      startTime: 1_700_000_000n,
+      endTime: 1_700_003_600n,
+      cliffTime: 1_700_000_000n,
+    });
+    const updated = makeStream({
+      totalAmount: 1000n,
+      withdrawn: 250n,
+      startTime: 1_700_000_000n,
+      endTime: 1_700_003_600n,
+      cliffTime: 1_700_000_000n,
+      updatedLedger: 102,
+    });
+    mocks.getStream.mockResolvedValue(initial);
+
+    const viewers = await Promise.all(
+      Array.from({ length: 10 }, async () => {
+        const { response } = await openSse(baseUrl);
+        expect(response.status).toBe(200);
+        return response.body!.getReader();
+      }),
+    );
+    await Promise.all(viewers.map((reader) => readUntil(reader, ": connected")));
+
+    expect(mocks.getStream).toHaveBeenCalledTimes(10);
+    expect(getActiveSseConnectionCount()).toBe(10);
+    mocks.getStream.mockClear();
+
+    // Emit while the clock is halfway through the stream. The view's derived
+    // figures must reflect this send-time clock rather than a cached view.
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_700_001_800 * 1000);
+    try {
+      streamEventBus.emitStreamUpdate({
+        streamId: STREAM_ID,
+        kind: "withdrawn",
+        stream: updated,
+        eventId: "event-1",
+        ledger: 102,
+      });
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    const texts = await Promise.all(viewers.map((reader) => readUntil(reader, "\n\n")));
+    expect(mocks.getStream).not.toHaveBeenCalled();
+    for (const text of texts) {
+      expect(text).toContain("event: update\n");
+      const dataLine = text
+        .split("\n")
+        .find((line) => line.startsWith("data: "));
+      expect(dataLine).toBeDefined();
+      const payload = JSON.parse(dataLine!.slice("data: ".length)) as {
+        kind: string;
+        stream: {
+          id: string;
+          withdrawn: string;
+          vested: string;
+          withdrawable: string;
+          locked: string;
+          progress: number;
+          status: string;
+        };
+      };
+      expect(payload.kind).toBe("withdrawn");
+      expect(payload.stream).toMatchObject({
+        id: STREAM_ID.toString(),
+        withdrawn: "250",
+        vested: "500",
+        withdrawable: "250",
+        locked: "500",
+        progress: 5000,
+        status: "streaming",
+      });
+    }
+  });
+
+  it("cleans up on heartbeat when the response socket is destroyed", async () => {
+    const app = await buildServer();
+    apps.push(app);
+    let rawResponse: ServerResponse | undefined;
+    app.addHook("onRequest", (request, reply, done) => {
+      if (request.url.endsWith("/updates")) {
+        rawResponse = reply.raw;
+      }
+      done();
+    });
+    await app.register(streamUpdateRoutes, { heartbeatIntervalMs: 25, timeoutMs: 60_000 });
+    await app.ready();
+    const baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
+    mocks.getStream.mockResolvedValue(makeStream());
+
+    const { response, controller } = await openSse(baseUrl);
+    const reader = response.body!.getReader();
+    await readUntil(reader, ": connected");
+    expect(getActiveSseConnectionCount()).toBe(1);
+    expect(rawResponse).toBeDefined();
+
+    Object.defineProperty(rawResponse!, "destroyed", { configurable: true, value: true });
+    await waitFor(() => getActiveSseConnectionCount() === 0, 500);
+
+    controller.abort();
+    await reader.read().catch(() => undefined);
+  });
+
+  it("cleans up on heartbeat when writing a keepalive fails", async () => {
+    const app = await buildServer();
+    apps.push(app);
+    let rawResponse: ServerResponse | undefined;
+    app.addHook("onRequest", (request, reply, done) => {
+      if (request.url.endsWith("/updates")) {
+        rawResponse = reply.raw;
+      }
+      done();
+    });
+    await app.register(streamUpdateRoutes, { heartbeatIntervalMs: 25, timeoutMs: 60_000 });
+    await app.ready();
+    const baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
+    mocks.getStream.mockResolvedValue(makeStream());
+
+    const { response, controller } = await openSse(baseUrl);
+    const reader = response.body!.getReader();
+    await readUntil(reader, ": connected");
+    expect(getActiveSseConnectionCount()).toBe(1);
+    expect(rawResponse).toBeDefined();
+
+    const raw = rawResponse!;
+    const originalWrite = raw.write.bind(raw) as (...args: unknown[]) => boolean;
+    raw.write = ((...args: unknown[]) => {
+      const [chunk, encodingOrCallback, callback] = args;
+      if (typeof chunk === "string" && chunk.includes(": heartbeat")) {
+        const cb = typeof encodingOrCallback === "function" ? encodingOrCallback : callback;
+        if (typeof cb === "function") {
+          process.nextTick(() => cb(new Error("write failed")));
+        }
+        return false;
+      }
+      return originalWrite(...args);
+    }) as typeof raw.write;
+
+    await waitFor(() => getActiveSseConnectionCount() === 0, 500);
+
+    controller.abort();
+    await reader.read().catch(() => undefined);
+  });
+
+  it("frees the slot within one heartbeat after the client socket closes abruptly", async () => {
+    const baseUrl = await startServer({ heartbeatIntervalMs: 25, timeoutMs: 60_000 });
+    const port = Number(new URL(baseUrl).port);
+    mocks.getStream.mockResolvedValue(makeStream());
+
+    const socket = connectTcp({ host: "127.0.0.1", port });
+    rawSockets.push(socket);
+    let received = "";
+    await new Promise<void>((resolve, reject) => {
+      socket.once("error", reject);
+      socket.on("connect", () => {
+        socket.write(
+          `GET /streams/${STREAM_ID}/updates HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n`,
+        );
+      });
+      socket.on("data", (chunk: Buffer) => {
+        received += chunk.toString("utf8");
+        if (received.includes(": connected")) resolve();
+      });
+    });
+    expect(getActiveSseConnectionCount()).toBe(1);
+
+    socket.destroy();
+    await waitFor(() => getActiveSseConnectionCount() === 0, 500);
   });
 
   it("sends heartbeat comments while the connection is open", async () => {
