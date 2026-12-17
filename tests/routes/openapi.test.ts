@@ -1,27 +1,113 @@
+import type { FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
 
-import { vi } from "vitest";
-
+import { registerHealthRoutes } from "../../src/health-routes.js";
 import { rootRoutes } from "../../src/routes/root.js";
-
 import { statusRoutes } from "../../src/routes/status.js";
-
 import { streamRoutes } from "../../src/routes/streams.js";
-
+import { streamUpdateRoutes } from "../../src/routes/stream-updates.js";
 import { buildServer } from "../../src/server.js";
 
-async function getSpec() {
+const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
+
+type OpenApiPaths = Record<string, Record<string, any>>;
+
+interface RegisteredRoute {
+  method: string;
+  path: string;
+  schema?: Record<string, unknown>;
+}
+
+async function buildSpecApp(extraRoutes?: (app: FastifyInstance) => void | Promise<void>) {
   const app = await buildServer();
-  await app.register(rootRoutes({ network: "testnet", contractId: "C123" } as any));
-  await app.register(streamRoutes);
-  await app.register(statusRoutes);
+  const registerApi = async (instance: FastifyInstance) => {
+    await instance.register(rootRoutes({ network: "testnet", contractId: "C123" } as any));
+    await instance.register(streamRoutes);
+    await instance.register(streamUpdateRoutes);
+    await instance.register(statusRoutes);
+  };
+
+  await app.register(
+    async (v1Instance) => {
+      await registerApi(v1Instance);
+      registerHealthRoutes(v1Instance);
+    },
+    { prefix: "/v1" },
+  );
+  await registerApi(app);
+  await extraRoutes?.(app);
   await app.ready();
 
   const response = await app.inject({ method: "GET", url: "/docs/json" });
-  await app.close();
-
   expect(response.statusCode).toBe(200);
-  return response.json() as Record<string, unknown>;
+
+  return {
+    app,
+    spec: response.json() as Record<string, unknown>,
+  };
+}
+
+async function getSpec() {
+  const { app, spec } = await buildSpecApp();
+  await app.close();
+  return spec;
+}
+
+function toOpenApiPath(fastifyPath: string): string {
+  const openApiPath = fastifyPath.replace(/:([a-zA-Z0-9_]+)/g, "{$1}");
+  // Fastify registers the prefixed root as /v1 while swagger emits /v1/.
+  return openApiPath === "/v1" ? "/v1/" : openApiPath;
+}
+
+function toFastifyPath(openApiPath: string): string {
+  return openApiPath.replace(/\{([^}]+)\}/g, ":$1");
+}
+
+function pairedPath(path: string): string {
+  if (path === "/") return "/v1/";
+  if (path === "/v1/" || path === "/v1") return "/";
+  if (path.startsWith("/v1/")) return path.slice(3);
+  return `/v1${path}`;
+}
+
+function registeredRoutes(app: FastifyInstance): RegisteredRoute[] {
+  const routes = new Map<string, RegisteredRoute>();
+  for (const route of app.apiRoutes) {
+    if (route.method === "HEAD" || route.url.startsWith("/docs")) continue;
+    if (route.schema?.hide) continue;
+    const path = toOpenApiPath(route.url);
+    routes.set(`${route.method.toLowerCase()} ${path}`, {
+      method: route.method.toLowerCase(),
+      path,
+      schema: route.schema as Record<string, unknown> | undefined,
+    });
+  }
+  return [...routes.values()];
+}
+
+function findUndocumentedRoutes(
+  routes: RegisteredRoute[],
+  spec: Record<string, unknown>,
+): string[] {
+  const paths = spec.paths as OpenApiPaths;
+  const undocumented: string[] = [];
+
+  for (const route of routes) {
+    const schema = route.schema as { response?: Record<string, unknown> } | undefined;
+    const operation = paths[route.path]?.[route.method];
+    const operationResponses = operation?.responses as Record<string, unknown> | undefined;
+    const hasDocumentedResponse =
+      schema?.response !== undefined &&
+      Object.keys(schema.response).length > 0 &&
+      operationResponses !== undefined &&
+      Object.keys(operationResponses).some((status) => /^[1-5]\d\d$/.test(status));
+
+    if (!hasDocumentedResponse) {
+      undocumented.push(`${route.method.toUpperCase()} ${route.path}`);
+    }
+  }
+
+  return undocumented;
 }
 
 describe("GET /docs/json (OpenAPI spec)", () => {
@@ -381,31 +467,84 @@ describe("GET /docs/json (OpenAPI spec)", () => {
     expect(problem).toContain("application/problem+json");
   });
 
-  it("includes every registered route in the specification", async () => {
-    const app = await buildServer();
-    
-    const registeredPaths = new Set<string>();
-    app.addHook("onRoute", (routeOptions) => {
-      // The swagger UI registers its own routes under /docs; ignore them.
-      if (routeOptions.url.startsWith("/docs")) return;
-      
-      // Convert Fastify path parameters like :id to OpenAPI style {id}
-      const openApiPath = routeOptions.url.replace(/:([a-zA-Z0-9_]+)/g, "{$1}");
-      registeredPaths.add(openApiPath);
+  it("documents the SSE updates endpoint with a text/event-stream response", async () => {
+    const spec = await getSpec();
+    const paths = spec.paths as OpenApiPaths;
+
+    for (const path of ["/streams/{id}/updates", "/v1/streams/{id}/updates"]) {
+      const operation = paths[path]?.get;
+      expect(operation, `${path} operation must be documented`).toBeDefined();
+      const response = operation.responses?.["200"];
+      expect(response?.content?.["text/event-stream"]).toBeDefined();
+      expect(response.content["text/event-stream"].schema).toMatchObject({ type: "string" });
+      expect(JSON.stringify(response.headers?.["Content-Type"] ?? {})).toContain(
+        "text/event-stream",
+      );
+    }
+  });
+
+  it("documents every path both with and without the /v1 prefix", async () => {
+    const spec = await getSpec();
+    const paths = spec.paths as OpenApiPaths;
+    const specPaths = Object.keys(paths);
+
+    for (const path of specPaths) {
+      const pair = pairedPath(path);
+      expect(specPaths, `${path} must be paired with ${pair}`).toContain(pair);
+
+      const methods = Object.keys(paths[path]).filter((method) => HTTP_METHODS.has(method)).sort();
+      const pairedMethods = Object.keys(paths[pair])
+        .filter((method) => HTTP_METHODS.has(method))
+        .sort();
+      expect(pairedMethods, `${path} and ${pair} must document the same methods`).toEqual(methods);
+    }
+  });
+
+  it("documents every path as a reachable route with and without the /v1 prefix", async () => {
+    const { app, spec } = await buildSpecApp();
+    try {
+      const paths = spec.paths as OpenApiPaths;
+      for (const [path, pathItem] of Object.entries(paths)) {
+        for (const method of Object.keys(pathItem).filter((name) => HTTP_METHODS.has(name))) {
+          expect(
+            app.hasRoute({ method: method.toUpperCase() as any, url: toFastifyPath(path) }),
+            `${method.toUpperCase()} ${path} is documented but not registered`,
+          ).toBe(true);
+        }
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("includes every registered route with a documented response", async () => {
+    const { app, spec } = await buildSpecApp();
+    try {
+      const routes = registeredRoutes(app);
+      expect(routes.length).toBeGreaterThan(0);
+
+      for (const route of routes) {
+        expect(
+          (spec.paths as OpenApiPaths)[route.path]?.[route.method],
+          `${route.method.toUpperCase()} ${route.path} is registered but missing from OpenAPI`,
+        ).toBeDefined();
+      }
+      expect(findUndocumentedRoutes(routes, spec)).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("flags a newly registered route that has no documentation", async () => {
+    const { app, spec } = await buildSpecApp(async (instance) => {
+      instance.get("/__undocumented", async () => ({ ok: true }));
     });
-
-    await app.register(streamRoutes);
-    await app.register(statusRoutes);
-    await app.ready();
-
-    const response = await app.inject({ method: "GET", url: "/docs/json" });
-    await app.close();
-
-    const spec = response.json() as Record<string, unknown>;
-    const specPaths = Object.keys(spec.paths as Record<string, unknown>);
-
-    for (const path of registeredPaths) {
-      expect(specPaths).toContain(path);
+    try {
+      expect(findUndocumentedRoutes(registeredRoutes(app), spec)).toContain(
+        "GET /__undocumented",
+      );
+    } finally {
+      await app.close();
     }
   });
 });
@@ -436,7 +575,7 @@ describe("README endpoint table", () => {
     const paths = spec.paths as Record<string, Record<string, unknown>>;
     const expected = new Set<string>();
     for (const [path, methods] of Object.entries(paths)) {
-      if (path.startsWith("/docs")) continue;
+      if (path.startsWith("/docs") || path.startsWith("/v1/") || path === "/v1") continue;
       for (const method of Object.keys(methods)) if (["get","post","put","patch","delete","head"].includes(method)) expected.add(`${method.toUpperCase()} ${path}`);
     }
     const readme = (await import("node:fs/promises")).readFile(new URL("../../README.md", import.meta.url), "utf8");

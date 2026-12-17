@@ -89,7 +89,11 @@ export async function streamUpdateRoutes(
         response: {
           200: {
             description: "Server-Sent Events stream. Each event has type 'update' and carries the stream view as JSON data.",
-            type: "string",
+            content: {
+              "text/event-stream": {
+                schema: { type: "string" },
+              },
+            },
             headers: {
               "Content-Type": {
                 type: "string",
