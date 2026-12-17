@@ -52,7 +52,11 @@ export function registerIndexerLagHook(
     if (now - cachedAt < CACHE_TTL_MS) return cachedLag;
 
     const position = await getIndexerPosition();
-    cachedLag = position ? Math.max(0, position.chainLedger - position.lastLedger) : null;
+    if (!position) {
+      cachedLag = null;
+      return null;
+    }
+    cachedLag = Math.max(0, position.chainLedger - position.lastLedger);
     cachedAt = now;
     return cachedLag;
   }

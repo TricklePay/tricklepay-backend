@@ -175,7 +175,7 @@ export function createRateLimiterHook(config: RateLimiterConfig) {
       return;
     }
 
-    const group = classifyRoute(pathname);
+    const group = classifyRoute(pathname ?? "/");
     const limits = config.groups[group];
     const clientState = getOrCreateClientState(
       clientStates,

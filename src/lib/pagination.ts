@@ -33,16 +33,16 @@ function parseNonNegativeInt(raw: unknown): number | null {
 }
 
 export function parseLimit(raw: unknown): number {
-  if (raw === undefined || raw === "") return DEFAULT_LIMIT;
+  if (raw === undefined) return DEFAULT_LIMIT;
   const val = parseNonNegativeInt(raw);
-  if (val === null || val < MIN_LIMIT) {
+  if (val === null) {
     throw new PaginationValidationError("limit");
   }
   return Math.min(val, MAX_LIMIT);
 }
 
 export function parseOffset(raw: unknown): number {
-  if (raw === undefined || raw === "") return 0;
+  if (raw === undefined) return 0;
   const val = parseNonNegativeInt(raw);
   if (val === null) {
     throw new PaginationValidationError("offset");

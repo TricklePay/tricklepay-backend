@@ -137,8 +137,25 @@ export function requireBoolean(data: Record<string, unknown>, field: string): bo
   if (typeof value !== "boolean") {
     throw new InvalidEventError(`field "${field}" is missing or invalid`);
   }
+  return value;
+}
+
+export function requireBytes(data: Record<string, unknown>, field: string): Uint8Array {
+  const value = data[field];
+  if (!(value instanceof Uint8Array)) {
+    throw new InvalidEventError(`field "${field}" is missing or invalid`);
+  }
   if (value.length > 64) {
     throw new InvalidEventError(`field "${field}" exceeds 64 bytes: ${value.length}`);
+  }
+  return value;
+}
+
+function requireTopicString(topics: xdr.ScVal[], index: number, field: string): string {
+  requireTopic(topics, index, field);
+  const value = scValToNative(topics[index]);
+  if (typeof value !== "string") {
+    throw new InvalidEventError(`topic field "${field}" is missing or invalid`);
   }
   return value;
 }
@@ -216,10 +233,8 @@ export function decodeEvent(event: rpc.Api.EventResponse): StreamEvent | null {
         const startTime = requireBigInt(data, "start_time");
         const endTime = requireBigInt(data, "end_time");
         const cliffTime = requireBigInt(data, "cliff_time");
-        const chainCreatedAt =
-          data.created_at !== undefined ? requireBigInt(data, "created_at") : null;
-        const reference =
-          data.reference !== undefined ? requireBytes(data, "reference") : null;
+        const chainCreatedAt = requireBigInt(data, "created_at");
+        const reference = requireBytes(data, "reference");
         return {
           kind: "created",
           ...base,
@@ -240,8 +255,7 @@ export function decodeEvent(event: rpc.Api.EventResponse): StreamEvent | null {
         const amount = requireBigInt(data, "amount");
         validateAmount(amount, "amount");
         const streamId = requireBigInt(data, "id");
-        const destination =
-          data.destination !== undefined ? requireString(data, "destination") : recipient;
+        const destination = requireString(data, "destination");
         return {
           kind: "withdrawn",
           ...base,

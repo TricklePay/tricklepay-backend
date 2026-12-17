@@ -77,6 +77,8 @@ describe("applyEvent", () => {
       cliffTime: 1740000000n,
       ledger: 56123890,
       eventId: "0241050272077447168-0000000001",
+      chainCreatedAt: 1762161262n,
+      reference: Uint8Array.from([105, 110, 118, 111, 105, 99, 101, 45, 52, 50]),
     }, undefined);
     expect(contract.fetchStream).not.toHaveBeenCalled();
   });

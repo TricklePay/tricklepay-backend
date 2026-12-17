@@ -53,7 +53,7 @@ describe("replay command integration", () => {
         sender: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
         recipient: "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
         token: "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
-        totalAmount: new Prisma.Decimal("10000000000"),
+        totalAmount: new Prisma.Decimal("100000000000000"),
         withdrawn: new Prisma.Decimal("0"),
         startTime: 1735689600n,
         endTime: 1767225600n,
@@ -100,7 +100,7 @@ describe("replay command integration", () => {
     // 6. Assert stream was updated
     const stream = await prisma.stream.findUnique({ where: { streamId: STREAM_ID } });
     expect(stream).not.toBeNull();
-    expect(stream!.withdrawn.toString()).toBe("2500000000"); // withdrawal amount from fixture
+    expect(stream!.withdrawn.toString()).toBe("25000000000000"); // withdrawal amount from fixture
     expect(stream!.lastEventId).toBe(WITHDRAWAL_EVENT_ID);
 
     // 7. Assert failed-event record was removed
@@ -120,7 +120,7 @@ describe("replay command integration", () => {
         sender: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
         recipient: "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
         token: "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
-        totalAmount: new Prisma.Decimal("10000000000"),
+        totalAmount: new Prisma.Decimal("100000000000000"),
         withdrawn: new Prisma.Decimal("0"),
         startTime: 1735689600n,
         endTime: 1767225600n,
@@ -182,7 +182,7 @@ describe("replay command integration", () => {
   it("applies a cancelled event correctly during replay", async () => {
     if (!enabled) return;
 
-    const CANCELLED_EVENT_ID = "0241383411213664256-0000000002";
+    const CANCELLED_EVENT_ID = "0241763760638787584-0000000001";
 
     // 1. Seed the stream with some withdrawn amount
     await prisma.stream.create({
@@ -191,8 +191,8 @@ describe("replay command integration", () => {
         sender: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
         recipient: "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
         token: "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
-        totalAmount: new Prisma.Decimal("10000000000"),
-        withdrawn: new Prisma.Decimal("2500000000"),
+        totalAmount: new Prisma.Decimal("100000000000000"),
+        withdrawn: new Prisma.Decimal("25000000000000"),
         startTime: 1735689600n,
         endTime: 1767225600n,
         cliffTime: 1740000000n,
@@ -209,7 +209,7 @@ describe("replay command integration", () => {
         eventId: CANCELLED_EVENT_ID,
         kind: "cancelled",
         streamId: STREAM_ID.toString(),
-        ledger: 56201456,
+        ledger: 56290012,
         error: "database connection lost",
         failureCount: 1,
       },
@@ -257,8 +257,8 @@ describe("replay command integration", () => {
         sender: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
         recipient: "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
         token: "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
-        totalAmount: new Prisma.Decimal("10000000000"),
-        withdrawn: new Prisma.Decimal("2500000000"), // already withdrawn
+        totalAmount: new Prisma.Decimal("100000000000000"),
+        withdrawn: new Prisma.Decimal("25000000000000"), // already withdrawn
         startTime: 1735689600n,
         endTime: 1767225600n,
         cliffTime: 1740000000n,
@@ -304,7 +304,7 @@ describe("replay command integration", () => {
     // 6. Assert stream state unchanged (not double-applied)
     const stream = await prisma.stream.findUnique({ where: { streamId: STREAM_ID } });
     expect(stream).not.toBeNull();
-    expect(stream!.withdrawn.toString()).toBe("2500000000"); // still the same, not doubled
+    expect(stream!.withdrawn.toString()).toBe("25000000000000"); // still the same, not doubled
     expect(stream!.lastEventId).toBe(WITHDRAWAL_EVENT_ID);
 
     // 7. Assert failed-event record was removed
@@ -324,7 +324,7 @@ describe("replay command integration", () => {
         sender: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
         recipient: "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
         token: "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
-        totalAmount: new Prisma.Decimal("10000000000"),
+        totalAmount: new Prisma.Decimal("100000000000000"),
         withdrawn: new Prisma.Decimal("0"),
         startTime: 1735689600n,
         endTime: 1767225600n,

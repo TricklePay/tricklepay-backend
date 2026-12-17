@@ -1,6 +1,10 @@
 import { EventEmitter } from "node:events";
 import type { Stream } from "@prisma/client";
 
+import type { StreamEvent } from "./chain/events.js";
+
+import { MAX_SSE_CONNECTIONS } from "./lib/sse-limits.js";
+
 export type StreamUpdateKind = "created" | "withdrawn" | "cancelled";
 
 /** Event payload emitted when a stream state transition is persisted. */
@@ -15,7 +19,6 @@ export interface StreamUpdateEvent {
 export type StreamUpdateHandler = (update: StreamUpdateEvent) => void;
 
 const ALL_STREAMS_CHANNEL = "stream:*" as const;
-const DEFAULT_MAX_LISTENERS = 100;
 
 function streamChannel(streamId: bigint): string {
   return `stream:${streamId.toString()}`;
@@ -27,7 +30,7 @@ function streamChannel(streamId: bigint): string {
  * and SSE endpoints subscribe to receive updates for specific streams.
  */
 export class StreamEventBus extends EventEmitter {
-  constructor(maxListeners = DEFAULT_MAX_LISTENERS) {
+  constructor(maxListeners = MAX_SSE_CONNECTIONS) {
     super();
     this.setMaxListeners(maxListeners);
   }

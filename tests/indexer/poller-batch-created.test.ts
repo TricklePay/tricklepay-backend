@@ -105,8 +105,10 @@ function buildBatchCreatedEvents(count: number) {
       ],
       value: xdr.ScVal.scvMap([
         new xdr.ScMapEntry({ key: sym("cliff_time"), val: xdr.ScVal.scvU64(xdr.Uint64.fromString("1700000000")) }),
+        new xdr.ScMapEntry({ key: sym("created_at"), val: xdr.ScVal.scvU64(xdr.Uint64.fromString("1700000000")) }),
         new xdr.ScMapEntry({ key: sym("end_time"), val: xdr.ScVal.scvU64(xdr.Uint64.fromString("1700003600")) }),
         new xdr.ScMapEntry({ key: sym("id"), val: xdr.ScVal.scvU64(xdr.Uint64.fromString(String(i))) }),
+        new xdr.ScMapEntry({ key: sym("reference"), val: xdr.ScVal.scvBytes(Buffer.alloc(0)) }),
         new xdr.ScMapEntry({ key: sym("start_time"), val: xdr.ScVal.scvU64(xdr.Uint64.fromString("1700000000")) }),
         new xdr.ScMapEntry({ key: sym("token"), val: Address.fromString(TOKEN).toScVal() }),
         new xdr.ScMapEntry({ key: sym("total_amount"), val: nativeToScVal(1000n * BigInt(i), { type: "i128" }) }),

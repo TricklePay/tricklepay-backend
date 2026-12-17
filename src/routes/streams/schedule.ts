@@ -36,9 +36,7 @@ export function registerStreamScheduleRoute(app: FastifyInstance): void {
           required: ["id"],
           properties: {
             id: {
-              type: "integer",
-              minimum: MIN_SCHEDULE_POINTS,
-              maximum: MAX_SCHEDULE_POINTS,
+              type: "string",
               description: "Stream id (uint64, decimal string).",
               examples: ["42"],
             },
@@ -75,8 +73,22 @@ export function registerStreamScheduleRoute(app: FastifyInstance): void {
         return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid stream id");
       }
 
-      const query = request.query as { points?: number };
-      const requestedPoints = query.points ?? DEFAULT_SCHEDULE_POINTS;
+      const query = request.query as { points?: string };
+      let requestedPoints = DEFAULT_SCHEDULE_POINTS;
+      if (query.points !== undefined) {
+        const rawPoints = query.points.trim();
+        if (!/^\d+$/.test(rawPoints)) {
+          return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid points parameter");
+        }
+        const parsedPoints = Number(rawPoints);
+        if (!Number.isSafeInteger(parsedPoints) || parsedPoints < 1) {
+          return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid points parameter");
+        }
+        requestedPoints = Math.max(
+          MIN_SCHEDULE_POINTS,
+          Math.min(parsedPoints, MAX_SCHEDULE_POINTS),
+        );
+      }
 
       let stream;
       try {
