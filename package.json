@@ -21,6 +21,8 @@
     "print-config": "tsx src/print-config.ts",
     "load-test": "tsx scripts/load-test-queries.ts",
     "depcheck": "depcheck",
+    "check:node-versions": "node scripts/check-node-versions.mjs",
+    "check:licenses": "node scripts/check-licenses.mjs",
     "export:openapi": "tsx scripts/export-openapi.ts",
     "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",

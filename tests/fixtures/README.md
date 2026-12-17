@@ -147,6 +147,8 @@ decoder or the fixture.
 
 ### Updating the fixture
 
+A weekly workflow (`.github/workflows/contract-interface-drift.yml`) downloads `docs/interface.txt` from `TricklePay/tricklepay-contracts` `main` and compares it with this fixture, failing and opening an issue when entry points or events differ. See [`docs/contract-event-changes.md`](../../docs/contract-event-changes.md) for the full update guide.
+
 When the contract interface changes:
 
 1. Fetch `docs/interface.txt` and the latest commit SHA from `TricklePay/tricklepay-contracts`:

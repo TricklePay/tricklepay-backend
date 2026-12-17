@@ -23,6 +23,7 @@ Listed alphabetically by file name, ignoring case.
 - [api-versioning.md](api-versioning.md): Stability guarantees, versioning policy, and change-management rules for the HTTP API.
 - [backfill-duration.md](backfill-duration.md): Explains what determines how long an indexer backfill takes, how to estimate remaining progress, and the metric that shows it.
 - [CONFIGURATION.md](CONFIGURATION.md): How configuration is loaded from the process environment and the optional `.env` file, which of the two wins when they disagree, and the variables that are read outside `loadConfig()`.
+- [contract-event-changes.md](contract-event-changes.md): Guide to adding or changing a contract event in the backend indexer, covering the decoder, apply, schema, fixtures and docs steps, and why unknown events are skipped silently.
 - [container-image.md](container-image.md): What the two-stage Dockerfile builds, what the runtime image contains, and how the container starts; the base image tag policy; the CI build, health check and vulnerability scan; SBOMs; and the images published to GHCR on release tags.
 - [code-scanning.md](code-scanning.md): CodeQL static analysis for JavaScript and TypeScript, when it runs, and where to view alerts on GitHub.
 - [csv-export-design.md](csv-export-design.md): Design specification for CSV export support on `GET /streams` via `Accept: text/csv` header, covering RFC 4180 compliance, field formatting, content negotiation, and spreadsheet compatibility.
