@@ -1,5 +1,7 @@
 # Stream Verification CLI Design
 
+> **Status:** Proposed — not implemented. The `npm run verify-streams` command does not exist; use the manual procedure in [INDEXER_VERIFICATION.md](INDEXER_VERIFICATION.md).
+
 ## Overview
 
 This document describes the design for `npm run verify-streams`, a CLI tool that automates the verification procedure currently documented in [INDEXER_VERIFICATION.md](INDEXER_VERIFICATION.md). The tool compares indexed database state against authoritative on-chain state to detect drift caused by missed events, bugs, or chain reorgs.

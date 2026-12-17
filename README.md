@@ -143,9 +143,10 @@ chain round-trip. For a detailed explanation of why these figures are computed p
 
 ## Documentation
 
-Comprehensive technical documentation and operational guides are maintained in the [`docs/`](docs/README.md) directory:
+Comprehensive technical documentation and operational guides are maintained in the [`docs/`](docs/README.md) directory; design documents are marked **Implemented** or **Proposed** in the index:
 
 - [docs/README.md](docs/README.md): Index of all documentation guides and specifications.
+- [docs/architecture.md](docs/architecture.md): How the poller, the database tables, the event bus, and the API routes fit together.
 - [docs/database-schema.md](docs/database-schema.md): Complete schema documentation for all PostgreSQL models and audit tables.
 - [docs/event-replay.md](docs/event-replay.md): Operator guide for running the failed event replay recovery CLI.
 - [docs/debugging-a-stream.md](docs/debugging-a-stream.md): Queries to reconstruct a single stream from its event history and spot a gap or duplicate.
@@ -1446,12 +1447,12 @@ current template — copy it and fill in the required values.
 | `COMPRESSION_THRESHOLD_BYTES` | No | `1024` | Responses at least this many bytes are compressed when the client accepts `gzip` or `br`. Smaller responses are sent uncompressed. |
 | `RATE_LIMIT_MAX` | No | `100` | Maximum requests per client IP per window for the default route group. Must be greater than zero. See [Per-route-group rate limiting](#per-route-group-rate-limiting). |
 | `RATE_LIMIT_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for the default group. Must be greater than zero. |
-| `RATE_LIMIT_DETAIL_MAX` | No | `200` | Maximum requests per client IP per window for detail endpoints (e.g., `GET /v1/streams/:id`). |
-| `RATE_LIMIT_DETAIL_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for detail endpoints. |
-| `RATE_LIMIT_LIST_MAX` | No | `50` | Maximum requests per client IP per window for list endpoints (e.g., `GET /v1/streams`). |
-| `RATE_LIMIT_LIST_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for list endpoints. |
-| `RATE_LIMIT_SUMMARY_MAX` | No | `20` | Maximum requests per client IP per window for summary endpoints (e.g., `GET /v1/streams/summary`). |
-| `RATE_LIMIT_SUMMARY_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for summary endpoints. |
+| `RATE_LIMIT_DETAIL_MAX` | No | `200` | Maximum requests per client IP per window for detail endpoints (e.g., `GET /v1/streams/:id`). Must be greater than zero. |
+| `RATE_LIMIT_DETAIL_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for detail endpoints. Must be greater than zero. |
+| `RATE_LIMIT_LIST_MAX` | No | `50` | Maximum requests per client IP per window for list endpoints (e.g., `GET /v1/streams`). Must be greater than zero. |
+| `RATE_LIMIT_LIST_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for list endpoints. Must be greater than zero. |
+| `RATE_LIMIT_SUMMARY_MAX` | No | `20` | Maximum requests per client IP per window for summary endpoints (e.g., `GET /v1/streams/summary`). Must be greater than zero. |
+| `RATE_LIMIT_SUMMARY_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for summary endpoints. Must be greater than zero. |
 | `RATE_LIMIT_ALLOWLIST` | No | - | Client addresses that bypass the rate limiter entirely (never counted, never sent a `429`). Comma-separated list of IPv4/IPv6 addresses or IPv4 CIDR blocks, e.g. `10.0.0.5,10.0.1.0/24,::1`; whitespace around entries is ignored. IPv6 CIDR blocks are not supported, and an invalid entry or a prefix outside `0`–`32` fails startup. Matched against the resolved client address, so behind a proxy it only works together with `TRUSTED_PROXIES`. Unset or empty exempts no one. See [docs/rate-limiting.md](docs/rate-limiting.md). |
 | `TRUSTED_PROXIES` | No | - | Comma-separated list of trusted reverse-proxy addresses or IPv4 CIDR blocks. Forwarded headers are ignored when unset. |
 | `READINESS_RETRY_AFTER_SECONDS` | No | `5` | Seconds advertised in the `Retry-After` header when `GET /ready` returns 503, so orchestrators and load balancers know when to probe again. |

@@ -4,7 +4,13 @@ import {
   DEFAULT_LAG_WARN_LEDGERS,
   DEFAULT_MAX_BACKOFF_MS,
   DEFAULT_MAX_PAGES_PER_TICK,
+  DEFAULT_RATE_LIMIT_DETAIL_MAX,
+  DEFAULT_RATE_LIMIT_DETAIL_WINDOW_MS,
+  DEFAULT_RATE_LIMIT_LIST_MAX,
+  DEFAULT_RATE_LIMIT_LIST_WINDOW_MS,
   DEFAULT_RATE_LIMIT_MAX,
+  DEFAULT_RATE_LIMIT_SUMMARY_MAX,
+  DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS,
   DEFAULT_RATE_LIMIT_WINDOW_MS,
   DEFAULT_READINESS_RETRY_AFTER_SECONDS,
   DEFAULT_COMPRESSION_THRESHOLD_BYTES,
@@ -132,6 +138,14 @@ describe("loadConfig — default values for unset optional settings", () => {
         READINESS_RETRY_AFTER_SECONDS: undefined,
         PUBLIC_BASE_URL: undefined,
         COMPRESSION_THRESHOLD_BYTES: undefined,
+        RATE_LIMIT_MAX: undefined,
+        RATE_LIMIT_WINDOW_MS: undefined,
+        RATE_LIMIT_DETAIL_MAX: undefined,
+        RATE_LIMIT_DETAIL_WINDOW_MS: undefined,
+        RATE_LIMIT_LIST_MAX: undefined,
+        RATE_LIMIT_LIST_WINDOW_MS: undefined,
+        RATE_LIMIT_SUMMARY_MAX: undefined,
+        RATE_LIMIT_SUMMARY_WINDOW_MS: undefined,
       },
       () => {
         expect(loadConfig()).toMatchObject({
@@ -152,6 +166,12 @@ describe("loadConfig — default values for unset optional settings", () => {
           trustedProxies: [],
           rateLimitMax: DEFAULT_RATE_LIMIT_MAX,
           rateLimitWindowMs: DEFAULT_RATE_LIMIT_WINDOW_MS,
+          rateLimitDetailMax: DEFAULT_RATE_LIMIT_DETAIL_MAX,
+          rateLimitDetailWindowMs: DEFAULT_RATE_LIMIT_DETAIL_WINDOW_MS,
+          rateLimitListMax: DEFAULT_RATE_LIMIT_LIST_MAX,
+          rateLimitListWindowMs: DEFAULT_RATE_LIMIT_LIST_WINDOW_MS,
+          rateLimitSummaryMax: DEFAULT_RATE_LIMIT_SUMMARY_MAX,
+          rateLimitSummaryWindowMs: DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS,
           readinessRetryAfterSeconds: DEFAULT_READINESS_RETRY_AFTER_SECONDS,
         });
       },
@@ -163,6 +183,86 @@ describe("loadConfig — default values for unset optional settings", () => {
       expect(loadConfig()).toMatchObject({ rateLimitMax: 25, rateLimitWindowMs: 30000 });
     });
   });
+
+  it.each([
+    {
+      name: "RATE_LIMIT_MAX",
+      key: "rateLimitMax",
+      documentedDefault: 100,
+      validValue: 250,
+    },
+    {
+      name: "RATE_LIMIT_WINDOW_MS",
+      key: "rateLimitWindowMs",
+      documentedDefault: 60000,
+      validValue: 45000,
+    },
+    {
+      name: "RATE_LIMIT_DETAIL_MAX",
+      key: "rateLimitDetailMax",
+      documentedDefault: 200,
+      validValue: 300,
+    },
+    {
+      name: "RATE_LIMIT_DETAIL_WINDOW_MS",
+      key: "rateLimitDetailWindowMs",
+      documentedDefault: 60000,
+      validValue: 45000,
+    },
+    {
+      name: "RATE_LIMIT_LIST_MAX",
+      key: "rateLimitListMax",
+      documentedDefault: 50,
+      validValue: 75,
+    },
+    {
+      name: "RATE_LIMIT_LIST_WINDOW_MS",
+      key: "rateLimitListWindowMs",
+      documentedDefault: 60000,
+      validValue: 45000,
+    },
+    {
+      name: "RATE_LIMIT_SUMMARY_MAX",
+      key: "rateLimitSummaryMax",
+      documentedDefault: 20,
+      validValue: 30,
+    },
+    {
+      name: "RATE_LIMIT_SUMMARY_WINDOW_MS",
+      key: "rateLimitSummaryWindowMs",
+      documentedDefault: 60000,
+      validValue: 45000,
+    },
+  ] as const)(
+    "$name defaults to the documented value and validates input",
+    ({ name, key, documentedDefault, validValue }) => {
+      withEnv({ [name]: undefined }, () => {
+        const config = loadConfig();
+        expect(config[key]).toBe(documentedDefault);
+      });
+
+      withEnv({ [name]: String(validValue) }, () => {
+        const config = loadConfig();
+        expect(config[key]).toBe(validValue);
+      });
+
+      withEnv({ [name]: "0" }, () => {
+        expect(() => loadConfig()).toThrow(new RegExp(`${name} must be greater than zero`));
+      });
+
+      withEnv({ [name]: "-1" }, () => {
+        expect(() => loadConfig()).toThrow(
+          new RegExp(`Environment variable ${name} must be a non-negative integer`),
+        );
+      });
+
+      withEnv({ [name]: "not-a-number" }, () => {
+        expect(() => loadConfig()).toThrow(
+          new RegExp(`Environment variable ${name} must be a non-negative integer`),
+        );
+      });
+    },
+  );
 
   it("loads a custom readiness Retry-After value", () => {
     withEnv({ READINESS_RETRY_AFTER_SECONDS: "30" }, () => {

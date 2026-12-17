@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Initial entry capturing the current public API and operational baseline.
+- CI builds and health-checks the container image for `linux/arm64` under QEMU on lockfile/Dockerfile changes and weekly, sharing the amd64 BuildKit cache (#872).
+- Architecture overview in `docs/architecture.md` covering the poller, database tables, event bus, and API routes, with design documents marked Implemented or Proposed in the docs index (#861, #866).
+- Tests covering every per-route-group and global `RATE_LIMIT_*` configuration variable for defaults, valid values, and invalid input (#858).
 - `GET /tokens` endpoint: returns each distinct token contract address with its stream count and total amount (#481).
 - `GET /accounts/:address/summary` endpoint: returns incoming and outgoing stream counts and total amounts for a Stellar address (#522).
 - `GET /streams/:id/schedule` endpoint: returns computed vesting schedule points for a stream (#547).

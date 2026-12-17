@@ -25,6 +25,7 @@ docker:
           - '.dockerignore'
           - 'docker-compose*.yml'
           - '.github/workflows/container.yml'
+          - '.github/workflows/container-arm64.yml'
 
 observability:
   - changed-files:

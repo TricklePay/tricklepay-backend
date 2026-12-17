@@ -1,5 +1,7 @@
 # Multi-Contract Indexing Design
 
+> **Status:** Proposed — not implemented. The service still indexes a single contract configured by `STREAM_CONTRACT_ID`.
+
 ## Overview
 
 Currently, the backend indexes exactly one stream contract specified by `STREAM_CONTRACT_ID`. This design extends the service to index multiple contracts simultaneously, allowing a single deployment to serve testnet and mainnet contracts, or to migrate between contract versions without downtime.

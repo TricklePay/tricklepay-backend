@@ -62,6 +62,16 @@ function integer(name: string, fallback: number): number {
   return parsed;
 }
 
+// Rate limits and their windows must be positive; zero would either reject
+// every request or reset the window continuously.
+function positiveIntegerSetting(name: string, fallback: number): number {
+  const value = integer(name, fallback);
+  if (value === 0) {
+    throw new Error(`${name} must be greater than zero`);
+  }
+  return value;
+}
+
 // Parses a boolean flag. Only explicit true/false spellings are accepted so a
 // typo fails at startup instead of silently flipping a security-relevant
 // setting, such as whether the interactive docs are served.
@@ -323,14 +333,11 @@ export function loadConfig(): Config {
   const databaseUrl = required("DATABASE_URL");
   validateDatabaseUrl(databaseUrl);
 
-  const rateLimitMax = integer("RATE_LIMIT_MAX", DEFAULT_RATE_LIMIT_MAX);
-  if (rateLimitMax === 0) {
-    throw new Error("RATE_LIMIT_MAX must be greater than zero");
-  }
-  const rateLimitWindowMs = integer("RATE_LIMIT_WINDOW_MS", DEFAULT_RATE_LIMIT_WINDOW_MS);
-  if (rateLimitWindowMs === 0) {
-    throw new Error("RATE_LIMIT_WINDOW_MS must be greater than zero");
-  }
+  const rateLimitMax = positiveIntegerSetting("RATE_LIMIT_MAX", DEFAULT_RATE_LIMIT_MAX);
+  const rateLimitWindowMs = positiveIntegerSetting(
+    "RATE_LIMIT_WINDOW_MS",
+    DEFAULT_RATE_LIMIT_WINDOW_MS,
+  );
   const readinessRetryAfterSeconds = integer(
     "READINESS_RETRY_AFTER_SECONDS",
     DEFAULT_READINESS_RETRY_AFTER_SECONDS,
@@ -390,12 +397,27 @@ export function loadConfig(): Config {
     trustedProxies: parseTrustedProxies(process.env.TRUSTED_PROXIES),
     rateLimitMax,
     rateLimitWindowMs,
-    rateLimitDetailMax: integer("RATE_LIMIT_DETAIL_MAX", DEFAULT_RATE_LIMIT_DETAIL_MAX),
-    rateLimitDetailWindowMs: integer("RATE_LIMIT_DETAIL_WINDOW_MS", DEFAULT_RATE_LIMIT_DETAIL_WINDOW_MS),
-    rateLimitListMax: integer("RATE_LIMIT_LIST_MAX", DEFAULT_RATE_LIMIT_LIST_MAX),
-    rateLimitListWindowMs: integer("RATE_LIMIT_LIST_WINDOW_MS", DEFAULT_RATE_LIMIT_LIST_WINDOW_MS),
-    rateLimitSummaryMax: integer("RATE_LIMIT_SUMMARY_MAX", DEFAULT_RATE_LIMIT_SUMMARY_MAX),
-    rateLimitSummaryWindowMs: integer("RATE_LIMIT_SUMMARY_WINDOW_MS", DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS),
+    rateLimitDetailMax: positiveIntegerSetting(
+      "RATE_LIMIT_DETAIL_MAX",
+      DEFAULT_RATE_LIMIT_DETAIL_MAX,
+    ),
+    rateLimitDetailWindowMs: positiveIntegerSetting(
+      "RATE_LIMIT_DETAIL_WINDOW_MS",
+      DEFAULT_RATE_LIMIT_DETAIL_WINDOW_MS,
+    ),
+    rateLimitListMax: positiveIntegerSetting("RATE_LIMIT_LIST_MAX", DEFAULT_RATE_LIMIT_LIST_MAX),
+    rateLimitListWindowMs: positiveIntegerSetting(
+      "RATE_LIMIT_LIST_WINDOW_MS",
+      DEFAULT_RATE_LIMIT_LIST_WINDOW_MS,
+    ),
+    rateLimitSummaryMax: positiveIntegerSetting(
+      "RATE_LIMIT_SUMMARY_MAX",
+      DEFAULT_RATE_LIMIT_SUMMARY_MAX,
+    ),
+    rateLimitSummaryWindowMs: positiveIntegerSetting(
+      "RATE_LIMIT_SUMMARY_WINDOW_MS",
+      DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS,
+    ),
     // Staleness threshold for the /ready endpoint. 0 = disabled.
     readyMaxStalenessMs: integer("READY_MAX_STALENESS_MS", DEFAULT_READY_MAX_STALENESS_MS),
     // Addresses that bypass the rate limiter entirely (#allowlist).

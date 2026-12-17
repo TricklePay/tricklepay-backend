@@ -1,5 +1,7 @@
 # CSV Export Design
 
+> **Status:** Implemented — see [`src/lib/csv.ts`](../src/lib/csv.ts) for serialization and content negotiation, and [`src/routes/streams/list.ts`](../src/routes/streams/list.ts) for the `GET /streams` route.
+
 ## Overview
 
 This design adds CSV export capability to the `GET /streams` endpoint for finance users who need to export stream data to spreadsheets. The endpoint responds with RFC 4180-compliant CSV when the client sends `Accept: text/csv`, mirroring the JSON structure while preserving exact decimal precision.
