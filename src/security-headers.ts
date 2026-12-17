@@ -21,7 +21,7 @@ import type { FastifyInstance } from "fastify";
 // direct onRequest hook below instead of a helmet option.
 // ---------------------------------------------------------------------------
 
-const PERMISSIONS_POLICY = [
+const PERMISSIONS_POLICY_DIRECTIVES = [
   "camera=()",
   "microphone=()",
   "geolocation=()",
@@ -33,7 +33,15 @@ const PERMISSIONS_POLICY = [
   "magnetometer=()",
   "gyroscope=()",
   "accelerometer=()",
-].join(", ");
+] as const;
+
+export const DEFAULT_PERMISSIONS_POLICY = PERMISSIONS_POLICY_DIRECTIVES.join(", ");
+export const PERMISSIONS_POLICY_HEADER = "Permissions-Policy";
+
+export interface SecurityHeadersOptions {
+  /** Overrides `Permissions-Policy` when provided; defaults to denying unused browser features. */
+  permissionsPolicy?: string;
+}
 
 /**
  * Registers the hardening headers on every response:
@@ -46,9 +54,16 @@ const PERMISSIONS_POLICY = [
  * Call during server construction, before the routes are registered, so the
  * hooks cover the docs and the error handlers too.
  */
-export async function registerSecurityHeaders(app: FastifyInstance): Promise<void> {
+export async function registerSecurityHeaders(
+  app: FastifyInstance,
+  options: SecurityHeadersOptions = {},
+): Promise<void> {
+  const permissionsPolicy = options.permissionsPolicy ?? DEFAULT_PERMISSIONS_POLICY;
+
   app.addHook("onRequest", async (_request, reply) => {
-    void reply.header("Permissions-Policy", PERMISSIONS_POLICY);
+    if (!reply.hasHeader(PERMISSIONS_POLICY_HEADER)) {
+      reply.header(PERMISSIONS_POLICY_HEADER, permissionsPolicy);
+    }
   });
 
   await app.register(helmet, {
