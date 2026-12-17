@@ -38,8 +38,35 @@ function parseStreamId(raw: string | undefined): bigint | null {
   }
 }
 
+export interface SseConnectionCounter {
+  readonly active: number;
+  increment(): void;
+  decrement(): void;
+}
+
+/** Creates a connection counter that belongs to one server, not the process. */
+export function createSseConnectionCounter(): SseConnectionCounter {
+  let active = 0;
+  return {
+    get active() {
+      return active;
+    },
+    increment() {
+      active += 1;
+    },
+    decrement() {
+      active -= 1;
+    },
+  };
+}
+
 export interface StreamUpdateRoutesOptions {
-  /** Maximum concurrent SSE connections per process. */
+  /**
+   * Counter shared by every registration on the same server. Defaults to a
+   * fresh counter created for this plugin registration.
+   */
+  counter?: SseConnectionCounter;
+  /** Maximum concurrent SSE connections on this server. */
   maxConnections?: number;
   /** Close idle connections after this many milliseconds. */
   timeoutMs?: number;
@@ -47,17 +74,11 @@ export interface StreamUpdateRoutesOptions {
   heartbeatIntervalMs?: number;
 }
 
-let activeConnections = 0;
-
-/** Number of currently open SSE connections. */
-export function getActiveSseConnectionCount(): number {
-  return activeConnections;
-}
-
 export async function streamUpdateRoutes(
   app: FastifyInstance,
   opts: StreamUpdateRoutesOptions = {},
 ): Promise<void> {
+  const connections = opts.counter ?? createSseConnectionCounter();
   const maxConnections = opts.maxConnections ?? MAX_SSE_CONNECTIONS;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_SSE_TIMEOUT_MS;
   const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_SSE_HEARTBEAT_INTERVAL_MS;
@@ -98,10 +119,6 @@ export async function streamUpdateRoutes(
               "Cache-Control": {
                 type: "string",
                 enum: ["no-cache, no-transform"],
-              },
-              "Connection": {
-                type: "string",
-                enum: ["keep-alive"],
               },
               "X-Accel-Buffering": {
                 type: "string",
@@ -156,7 +173,7 @@ export async function streamUpdateRoutes(
       }
 
       // Enforce connection limit
-      if (activeConnections >= maxConnections) {
+      if (connections.active >= maxConnections) {
         return sendError(
           reply,
           request,
@@ -166,7 +183,7 @@ export async function streamUpdateRoutes(
         );
       }
 
-      activeConnections += 1;
+      connections.increment();
       request.log.info({ streamId: streamId.toString() }, "SSE connection opened");
 
       // Fastify's onSend hooks do not run for a raw streaming response, so
@@ -181,7 +198,6 @@ export async function streamUpdateRoutes(
       }
       responseHeaders["Content-Type"] = "text/event-stream";
       responseHeaders["Cache-Control"] = "no-cache, no-transform";
-      responseHeaders.Connection = "keep-alive";
       responseHeaders["X-Accel-Buffering"] = "no"; // Disable nginx buffering
       reply.hijack();
       reply.raw.writeHead(200, responseHeaders);
@@ -207,7 +223,7 @@ export async function streamUpdateRoutes(
         if (heartbeatHandle) clearInterval(heartbeatHandle);
         unsubscribe?.();
         unsubscribe = null;
-        activeConnections -= 1;
+        connections.decrement();
         resolveDone?.();
         resolveDone = null;
         request.log.info({ streamId: streamId.toString() }, "SSE connection closed");

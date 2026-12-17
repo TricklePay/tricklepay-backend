@@ -8,12 +8,15 @@ import { statusRoutes } from "../../src/routes/status.js";
 
 import { streamRoutes } from "../../src/routes/streams.js";
 
+import { streamUpdateRoutes } from "../../src/routes/stream-updates.js";
+
 import { buildServer } from "../../src/server.js";
 
 async function getSpec() {
   const app = await buildServer();
   await app.register(rootRoutes({ network: "testnet", contractId: "C123" } as any));
   await app.register(streamRoutes);
+  await app.register(streamUpdateRoutes);
   await app.register(statusRoutes);
   await app.ready();
 
@@ -135,6 +138,19 @@ describe("GET /docs/json (OpenAPI spec)", () => {
     const spec = await getSpec();
     const paths = spec.paths as Record<string, unknown>;
     expect(paths).toHaveProperty("/status");
+  });
+
+  it("documents SSE headers without the HTTP/2-forbidden Connection header", async () => {
+    const spec = await getSpec();
+    const paths = spec.paths as Record<string, {
+      get: { responses: Record<string, { headers?: Record<string, unknown> }> };
+    }>;
+    const headers = paths["/streams/{id}/updates"].get.responses["200"].headers ?? {};
+
+    expect(headers).toHaveProperty("Content-Type");
+    expect(headers).toHaveProperty("Cache-Control");
+    expect(headers).toHaveProperty("X-Accel-Buffering");
+    expect(headers).not.toHaveProperty("Connection");
   });
 
   it("documents the configured start ledger in the status response schema", async () => {
