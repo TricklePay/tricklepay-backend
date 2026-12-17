@@ -453,6 +453,28 @@ describe("GET /streams/:id/updates", () => {
     await waitFor(() => getActiveSseConnectionCount() === 0);
   });
 
+  it("ends open streams when the server closes", async () => {
+    const baseUrl = await startServer({ heartbeatIntervalMs: 5000, timeoutMs: 60_000 });
+    mocks.getStream.mockResolvedValue(makeStream());
+
+    const { response, controller } = await openSse(baseUrl);
+    const reader = response.body!.getReader();
+    await readUntil(reader, ": connected");
+    expect(getActiveSseConnectionCount()).toBe(1);
+
+    const app = apps[apps.length - 1];
+    // Close explicitly here; remove it so afterEach does not close it twice.
+    apps.splice(apps.indexOf(app), 1);
+    const started = Date.now();
+    await app.close();
+    expect(Date.now() - started).toBeLessThan(2000);
+
+    // The response stream ends instead of waiting for the five-minute timeout.
+    await readToEnd(reader, 2000);
+    expect(getActiveSseConnectionCount()).toBe(0);
+    controller.abort();
+  });
+
   it("applies Fastify response headers including request id, CORS, and security headers", async () => {
     const origin = "https://frontend.example";
     const baseUrl = await startServer({}, { corsOrigin: origin });

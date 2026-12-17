@@ -38,6 +38,12 @@ When `ADMIN_TOKEN` is set, the service registers `POST /admin/replay` for trigge
 
 **Authentication**: Requires `Authorization: Bearer <ADMIN_TOKEN>` header
 
+When `ADMIN_TOKEN` is unset or empty, the endpoint is **not registered at
+all**. A request to `POST /admin/replay` then returns `404 NOT_FOUND` (there is
+no route) rather than `401 Unauthorized`; there is no unauthenticated variant.
+The route is published in the OpenAPI document under the `admin` tag and uses
+the shared `bearerAuth` security scheme.
+
 **Request Body** (optional):
 ```json
 {
@@ -58,6 +64,26 @@ When `ADMIN_TOKEN` is set, the service registers `POST /admin/replay` for trigge
   "dryRun": false
 }
 ```
+
+The response fields are:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `attempted` | integer | Failed events selected for this run. |
+| `succeeded` | integer | Events applied (or that would be applied in a dry run). |
+| `failed` | integer | Events that failed again and remain recorded. |
+| `dryRun` | boolean | Whether the run changed the database. `false` for a real replay. |
+
+**Status codes**:
+
+| Status | When |
+| --- | --- |
+| `200` | Replay finished; the body is the summary above. |
+| `401` | The `Authorization` header is missing, malformed, or does not match `ADMIN_TOKEN`. |
+| `404` | `ADMIN_TOKEN` is unset, so the route is not registered. |
+| `409` | Another replay is already running. |
+| `429` | The caller exceeded the default rate-limit group. |
+| `500` | The replay run could not complete. |
 
 **Concurrency**: Only one replay can run at a time. Concurrent requests receive `409 Conflict`.
 

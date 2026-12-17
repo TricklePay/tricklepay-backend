@@ -85,3 +85,10 @@ accidentally repeats a filter gets plausible-looking but wrong data.
 Covered in [`tests/routes/query-parameters.test.ts`](../tests/routes/query-parameters.test.ts):
 duplicate values, identical duplicates, percent-encoded duplicates, a single
 parameter still working, and the oversized-query case.
+
+## Related
+
+The `cursor` query parameter is a separate compatibility surface. Cursors are
+opaque and must be passed back verbatim; see
+[cursor-compatibility.md](cursor-compatibility.md) for what an invalid or
+pre-upgrade cursor returns.
