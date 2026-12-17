@@ -9,6 +9,14 @@ import {
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
 
+import {
+  InvalidEventError,
+  requireBigInt,
+  requireBoolean,
+  requireString,
+  validateAmount,
+} from "./events.js";
+
 // Authoritative stream state read directly from the contract. The fields mirror
 // the contract's `Stream` struct.
 export interface OnChainStream {
@@ -48,16 +56,25 @@ export async function fetchStream(
     return null;
   }
 
-  const s = scValToNative(sim.result.retval) as Record<string, bigint | string | boolean>;
+  const raw = scValToNative(sim.result.retval);
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new InvalidEventError("get_stream result is missing or invalid");
+  }
+  const s = raw as Record<string, unknown>;
+  const totalAmount = requireBigInt(s, "total_amount");
+  const withdrawn = requireBigInt(s, "withdrawn");
+  validateAmount(totalAmount, "total_amount");
+  validateAmount(withdrawn, "withdrawn");
+
   return {
-    sender: s.sender as string,
-    recipient: s.recipient as string,
-    token: s.token as string,
-    totalAmount: s.total_amount as bigint,
-    withdrawn: s.withdrawn as bigint,
-    startTime: s.start_time as bigint,
-    endTime: s.end_time as bigint,
-    cliffTime: s.cliff_time as bigint,
-    cancelled: s.cancelled as boolean,
+    sender: requireString(s, "sender"),
+    recipient: requireString(s, "recipient"),
+    token: requireString(s, "token"),
+    totalAmount,
+    withdrawn,
+    startTime: requireBigInt(s, "start_time"),
+    endTime: requireBigInt(s, "end_time"),
+    cliffTime: requireBigInt(s, "cliff_time"),
+    cancelled: requireBoolean(s, "cancelled"),
   };
 }

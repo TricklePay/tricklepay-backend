@@ -69,7 +69,7 @@ const MAX_UINT128 = (1n << 128n) - 1n;
  * @param field - The name of the field being checked, used in the error message.
  * @throws {InvalidEventError} When `value` is negative or exceeds the uint128 maximum.
  */
-function validateAmount(value: bigint, field: string): void {
+export function validateAmount(value: bigint, field: string): void {
   if (typeof value !== "bigint") {
     throw new InvalidEventError(`amount field "${field}" is missing or invalid`);
   }
@@ -92,7 +92,7 @@ function requireTopic(topics: unknown[], index: number, field: string): unknown 
   return topics[index];
 }
 
-function requireBigInt(data: Record<string, unknown>, field: string): bigint {
+export function requireBigInt(data: Record<string, unknown>, field: string): bigint {
   const value = data[field];
   if (typeof value !== "bigint") {
     throw new InvalidEventError(`field "${field}" is missing or invalid`);
@@ -100,9 +100,17 @@ function requireBigInt(data: Record<string, unknown>, field: string): bigint {
   return value;
 }
 
-function requireString(data: Record<string, unknown>, field: string): string {
+export function requireString(data: Record<string, unknown>, field: string): string {
   const value = data[field];
   if (typeof value !== "string") {
+    throw new InvalidEventError(`field "${field}" is missing or invalid`);
+  }
+  return value;
+}
+
+export function requireBoolean(data: Record<string, unknown>, field: string): boolean {
+  const value = data[field];
+  if (typeof value !== "boolean") {
     throw new InvalidEventError(`field "${field}" is missing or invalid`);
   }
   return value;

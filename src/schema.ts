@@ -304,7 +304,7 @@ export const streamEventSchema = {
     },
     kind: {
       type: "string",
-      enum: ["created", "withdrawn", "cancelled"],
+      enum: ["created", "withdrawn", "cancelled", "topped_up", "recipient_transferred"],
       description: "Event kind emitted by the stream contract.",
     },
     streamId: {
@@ -330,7 +330,7 @@ export const streamEventSchema = {
     recipient: {
       type: "string",
       nullable: true,
-      description: "Recipient address for created/withdrawn/cancelled events, if present.",
+      description: "Recipient address for created/withdrawn/cancelled/recipient_transferred events, if present.",
     },
     token: {
       type: "string",
