@@ -62,6 +62,22 @@ export interface CancellationInput {
   eventId: string;
 }
 
+export interface TopUpInput {
+  streamId: bigint;
+  addedAmount: bigint;
+  newTotalAmount: bigint;
+  newEndTime: bigint;
+  ledger: number;
+  eventId: string;
+}
+
+export interface RecipientTransferInput {
+  streamId: bigint;
+  newRecipient: string;
+  ledger: number;
+  eventId: string;
+}
+
 // What a write driven by a single event did. `missing` means the stream is not
 // stored, so the delta has nothing to apply to and the caller has to fall back
 // to reading full state; `duplicate` means the event had already been applied
@@ -308,6 +324,45 @@ export async function applyCancellation(input: CancellationInput, tx: Prisma.Tra
     return applyFn(tx);
   }
   return prisma.$transaction(applyFn);
+  });
+}
+
+// Applies a `topped_up` event. The contract emits the new total amount and
+// new end time so the stored stream updates both fields atomically.
+export async function applyTopUp(input: TopUpInput, tx: Prisma.TransactionClient = prisma): Promise<ApplyResult> {
+  return measureRepositoryCall("applyTopUp", async () => {
+    const result = await tx.stream.updateMany({
+      where: notYetApplied(input.streamId, input.eventId),
+      data: {
+        totalAmount: decimal(input.newTotalAmount),
+        endTime: input.newEndTime,
+        updatedLedger: input.ledger,
+        lastEventId: input.eventId,
+      },
+    });
+
+    if (result.count > 0) return "applied";
+    return classifyMiss(input.streamId, tx);
+  });
+}
+
+// Applies a `recipient_transferred` event by updating the stream's recipient.
+export async function applyRecipientTransfer(
+  input: RecipientTransferInput,
+  tx: Prisma.TransactionClient = prisma,
+): Promise<ApplyResult> {
+  return measureRepositoryCall("applyRecipientTransfer", async () => {
+    const result = await tx.stream.updateMany({
+      where: notYetApplied(input.streamId, input.eventId),
+      data: {
+        recipient: input.newRecipient,
+        updatedLedger: input.ledger,
+        lastEventId: input.eventId,
+      },
+    });
+
+    if (result.count > 0) return "applied";
+    return classifyMiss(input.streamId, tx);
   });
 }
 
