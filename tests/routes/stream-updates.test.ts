@@ -158,6 +158,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   for (const socket of rawSockets.splice(0)) {
     socket.destroy();
@@ -573,24 +574,35 @@ describe("GET /streams/:id/updates", () => {
       toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
     });
     const { baseUrl, connections } = await startServer({
-      heartbeatIntervalMs: 1_000,
-      timeoutMs: 60_000,
+      heartbeatIntervalMs: 7_000,
+      timeoutMs: 123_456,
     });
     mocks.getStream.mockResolvedValue(makeStream());
 
-    const baselineTimers = vi.getTimerCount();
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+
     const { response, controller } = await openSse(baseUrl);
     const reader = response.body!.getReader();
     const initial = await reader.read();
     expect(initial.done).toBe(false);
     await waitForImmediate(() => connections.active === 1);
-    expect(vi.getTimerCount()).toBe(baselineTimers + 2);
+
+    const heartbeatIndex = setIntervalSpy.mock.calls.findIndex(([, delay]) => delay === 7_000);
+    expect(heartbeatIndex).toBeGreaterThanOrEqual(0);
+    const heartbeatHandle = setIntervalSpy.mock.results[heartbeatIndex].value;
+    const timeoutIndex = setTimeoutSpy.mock.calls.findIndex(([, delay]) => delay === 123_456);
+    expect(timeoutIndex).toBeGreaterThanOrEqual(0);
+    const timeoutHandle = setTimeoutSpy.mock.results[timeoutIndex].value;
 
     controller.abort();
     await reader.read().catch(() => undefined);
     await waitForImmediate(() => connections.active === 0);
-    await waitForImmediate(() => vi.getTimerCount() <= baselineTimers);
-    expect(vi.getTimerCount()).toBe(baselineTimers);
+
+    expect(clearIntervalSpy).toHaveBeenCalledWith(heartbeatHandle);
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(timeoutHandle);
   });
 
   it("applies Fastify response headers including request id, CORS, and security headers", async () => {
