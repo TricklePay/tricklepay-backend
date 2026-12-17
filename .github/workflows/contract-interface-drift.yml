@@ -1,0 +1,73 @@
+name: Contract Interface Drift
+
+# Weekly check that tests/fixtures/contract-interface.txt still matches
+# docs/interface.txt on TricklePay/tricklepay-contracts main (#875). The entry
+# points and events are compared by scripts/check-contract-interface.mjs.
+#
+# This workflow has no pull_request trigger and never checks out pull request
+# code, so the issue-writing token in the report job is not exposed to
+# untrusted code. The check job itself only reads the repository.
+on:
+  schedule:
+    - cron: '0 6 * * 1' # weekly, Monday 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contract-interface-drift
+  cancel-in-progress: true
+
+env:
+  CONTRACTS_INTERFACE_URL: https://raw.githubusercontent.com/TricklePay/tricklepay-contracts/main/docs/interface.txt
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Download contract interface from contracts main
+        run: |
+          mkdir -p "$RUNNER_TEMP/contract-interface"
+          curl -fsSL "$CONTRACTS_INTERFACE_URL" -o "$RUNNER_TEMP/contract-interface/interface.txt"
+
+      - name: Compare contract interface with fixture
+        run: |
+          node scripts/check-contract-interface.mjs \
+            "$RUNNER_TEMP/contract-interface/interface.txt" \
+            --fixture tests/fixtures/contract-interface.txt
+
+  report-drift:
+    needs: check
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: "Contract interface fixture differs from tricklepay-contracts"
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update the tracking issue
+        run: |
+          body="The weekly contract interface check failed: ${RUN_URL}
+
+          The entry points or events in \`TricklePay/tricklepay-contracts\` main no longer match \`tests/fixtures/contract-interface.txt\`. Review the workflow log, refresh the fixture from \`docs/interface.txt\`, and follow \`docs/contract-event-changes.md\` for any decoder, apply, schema or docs changes."
+
+          existing=$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "Still drifting: ${RUN_URL}"
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi

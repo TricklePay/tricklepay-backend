@@ -1,7 +1,10 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // @ts-expect-error the script is plain ESM JavaScript with no type declarations
-import { findUnpinnedUses } from "../../scripts/check-action-pins.mjs";
+import { checkWorkflows, findUnpinnedUses } from "../../scripts/check-action-pins.mjs";
 
 describe("findUnpinnedUses", () => {
   it("accepts actions pinned to a commit SHA with a tag comment", () => {
@@ -48,5 +51,23 @@ describe("findUnpinnedUses", () => {
 
     expect(findings).toHaveLength(1);
     expect(findings[0].line).toBe(5);
+  });
+});
+
+describe("checkWorkflows", () => {
+  it("scans nested composite action files", () => {
+    const root = mkdtempSync(join(tmpdir(), "action-pins-"));
+    try {
+      mkdirSync(join(root, "setup"));
+      writeFileSync(join(root, "setup", "action.yml"), "runs:\n  steps:\n    - uses: actions/setup-node@v4\n");
+
+      const findings = checkWorkflows(root);
+
+      expect(findings).toEqual([
+        expect.objectContaining({ file: join("setup", "action.yml"), ref: "actions/setup-node@v4" }),
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

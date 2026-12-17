@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 
 const USES_LINE = /^\s*(?:-\s+)?uses:\s*([^\s#]+)(?:\s+#\s*(\S.*?))?\s*$/;
 const SHA_REF = /^[^@]+@[0-9a-f]{40}$/;
@@ -37,14 +37,27 @@ export function findUnpinnedUses(content) {
   return findings;
 }
 
+function listYamlFiles(directory) {
+  const files = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...listYamlFiles(path));
+    } else if (/\.ya?ml$/.test(entry.name)) {
+      files.push(path);
+    }
+  }
+  return files;
+}
+
 export function checkWorkflows(directory) {
   const findings = [];
-  const files = readdirSync(directory)
-    .filter((name) => /\.ya?ml$/.test(name))
-    .sort();
 
-  for (const file of files) {
-    const content = readFileSync(join(directory, file), "utf8");
+  for (const path of listYamlFiles(directory)) {
+    const file = relative(directory, path);
+    const content = readFileSync(path, "utf8");
     for (const finding of findUnpinnedUses(content)) {
       findings.push({ file, ...finding });
     }
@@ -53,12 +66,18 @@ export function checkWorkflows(directory) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const directory = process.argv[2] ?? ".github/workflows";
-  const findings = checkWorkflows(directory);
+  const directories = process.argv[2]
+    ? [process.argv[2]]
+    : [".github/workflows", ".github/actions"];
+  const findings = directories
+    .filter((directory) => existsSync(directory))
+    .flatMap((directory) =>
+      checkWorkflows(directory).map((finding) => ({ directory, ...finding }))
+    );
 
   if (findings.length > 0) {
     for (const finding of findings) {
-      const path = join(directory, finding.file);
+      const path = join(finding.directory, finding.file);
       console.error(
         `::error file=${path},line=${finding.line}::${finding.ref} ${finding.message}`
       );

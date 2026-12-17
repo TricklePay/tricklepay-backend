@@ -137,6 +137,10 @@ To also run the integration test suite:
 - **Unit Testing**: Add comprehensive unit tests under `tests/` covering domain logic, error conditions, and edge cases.
 - **Error Handling**: Use structured `ApiErrorCode` and sanitize sensitive error information.
 
+### Dependency License Policy
+
+`scripts/check-licenses.mjs` reads `package-lock.json`, walks every production dependency, and fails when a license is denied or not on the allow list in `.license-policy.json`. The report is uploaded as an artifact from the `licenses` job in CI. Run it locally with `npm run check:licenses`; update `.license-policy.json` only with a reviewed reason when a new permissive license is needed.
+
 ### Dependency Audit Policy
 
 The `Dependency Audit` workflow (`.github/workflows/audit.yml`) runs `npm audit` in two modes:
@@ -148,9 +152,19 @@ The `Dependency Audit` workflow (`.github/workflows/audit.yml`) runs `npm audit`
 
 Every workflow declares `permissions: contents: read` at the top level. A job that needs more (for example, writing a commit status) must request exactly that in its own `permissions` block.
 
+### Documentation-only pull requests
+
+The heavy workflows (`CI`, `Container image` and `CodeQL`) are skipped when a pull request changes only Markdown files (`**/*.md`), files under `docs/`, or issue templates under `.github/ISSUE_TEMPLATE/`. This is controlled with `paths-ignore` on the `push` and `pull_request` triggers so documentation edits do not consume runner time.
+
+A skipped workflow does not report its status checks, which would leave required checks pending. To keep docs-only pull requests mergeable, `.github/workflows/docs-only.yml` runs on every pull request through `pull_request_target` (without checking out pull request code), detects when every changed file is documentation or an issue template, and reports the skipped heavy checks as successful. The list of check names in that workflow duplicates the job names in `ci.yml`, `container.yml` and `codeql.yml`; update it whenever those jobs are renamed or added.
+
 ---
 
 ## Code Conventions
+
+### Contract Event Changes
+
+When the stream contract adds or changes an event, follow the guide in [docs/contract-event-changes.md](docs/contract-event-changes.md). It lists the decoder, apply, schema, fixture and documentation steps, explains why unknown events are skipped silently, and shows the tests to run.
 
 ### Import Ordering
 

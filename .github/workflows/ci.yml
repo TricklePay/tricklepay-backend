@@ -3,7 +3,15 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
 
 # Every job only reads the repository. A job that needs more must request it
 # in its own permissions block rather than widening this default.
@@ -29,15 +37,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: ./.github/actions/setup
         with:
           node-version: ${{ matrix.node-version }}
-          cache: npm
-
-      - run: npm ci --ignore-scripts
-
-      - name: Generate Prisma client
-        run: npx prisma generate
 
       - run: npm run typecheck
 
@@ -46,6 +48,10 @@ jobs:
       - run: npm test -- --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/test-results/unit.xml"
 
       - run: npm run build
+
+      - name: Write test summary
+        if: always()
+        run: node scripts/test-summary.mjs "$RUNNER_TEMP/test-results/unit.xml" "Unit test results" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload test results
         if: always()
@@ -91,16 +97,36 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - uses: ./.github/actions/setup
+        with:
+          node-version: 22
+          generate-prisma: false
+
+      - run: npm run depcheck
+
+  # Lists production dependency licenses and fails when one is denied or
+  # missing from the allow list in .license-policy.json. Reads package-lock.json
+  # only, so no install is needed. The full report is uploaded as an artifact.
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: npm
 
-      # depcheck resolves CLI-only dependencies (tsc, tsx, prisma) through
-      # their installed bin entries, so it needs node_modules in place.
-      - run: npm ci --ignore-scripts
+      - name: Check production dependency licenses
+        run: node scripts/check-licenses.mjs --report license-report.json --summary "$GITHUB_STEP_SUMMARY"
 
-      - run: npm run depcheck
+      - name: Upload license report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dependency-license-report
+          path: license-report.json
+          if-no-files-found: error
+          retention-days: 14
 
   migration-check:
     name: migration-check (Postgres ${{ matrix.postgres-version }})
@@ -136,12 +162,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: ./.github/actions/setup
         with:
           node-version: 22
-          cache: npm
-
-      - run: npm ci --ignore-scripts
+          generate-prisma: false
 
       # Validate the migration chain against a clean database.  deploy
       # applies every pending migration in order; if any step fails the
@@ -167,6 +191,10 @@ jobs:
         run: |
           PGPASSWORD=ci createdb -h localhost -U ci tricklepay_shadow
           npx vitest run --project integration --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/test-results/integration.xml"
+
+      - name: Write test summary
+        if: always()
+        run: node scripts/test-summary.mjs "$RUNNER_TEMP/test-results/integration.xml" "Integration test results (Postgres ${{ matrix.postgres-version }})" >> "$GITHUB_STEP_SUMMARY"
 
       # The database's own log is often the only explanation for a flaky
       # integration failure, and it is gone once the service container stops.
@@ -194,15 +222,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: ./.github/actions/setup
         with:
           node-version: 22
-          cache: npm
-
-      - run: npm ci --ignore-scripts
-
-      - name: Generate Prisma client
-        run: npx prisma generate
 
       - run: npm run test:coverage
 
