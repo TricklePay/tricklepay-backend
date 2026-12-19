@@ -4,6 +4,8 @@
 // schemas once and registers them on the same instance, in the same order as before.
 
 import type { FastifyInstance } from "fastify";
+import { createHash } from "node:crypto";
+import type { Stream } from "@prisma/client";
 
 import { QueryTimeoutError } from "../db.js";
 import { sendError, bigIntToStringNullable } from "../lib/response.js";
@@ -67,6 +69,22 @@ function weakEtagFromBody(body: unknown): string {
 }
 
 type StreamStatus = "pending" | "streaming" | "completed" | "cancelled";
+
+interface ListStreamsQuery {
+  ids?: string;
+  sender?: string;
+  recipient?: string;
+  token?: string;
+  limit?: string;
+  offset?: string;
+  includeTotal?: string;
+  cancelled?: string;
+  status?: StreamStatus;
+  cursor?: string;
+  minAmount?: string;
+  maxAmount?: string;
+  fields?: string;
+}
 
 
 function parseIncludeTotal(raw: string | undefined): boolean {
@@ -216,6 +234,8 @@ export async function streamRoutes(
   opts: StreamRoutesOptions = {},
 ): Promise<void> {
   const summaryCacheTtlMs = opts.summaryCacheTtlMs ?? DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS;
+  let cachedSummary: { payload: SummaryPayload; createdAt: number } | null = null;
+  let inFlightSummary: Promise<SummaryPayload> | null = null;
 
   // Ensure the shared schemas are available whether this plugin is registered
   // on a full server (which calls addSchema centrally) or a bare Fastify

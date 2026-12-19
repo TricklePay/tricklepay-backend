@@ -367,3 +367,10 @@ export const httpRequestsTotal = new Counter(
   "Total HTTP requests handled.",
   ["method", "route", "status"],
 );
+
+/** Total requests rejected by the rate limiter, by bounded route group. */
+export const rateLimitedTotal = new Counter(
+  "tricklepay_rate_limited_total",
+  "Total requests rejected by the rate limiter, by route group.",
+  ["group"],
+);

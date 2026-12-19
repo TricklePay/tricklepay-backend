@@ -8,23 +8,7 @@ import { getStream } from "../repositories/streams.js";
 import { sendError } from "../lib/response.js";
 import { streamEventBus, type StreamUpdateEvent } from "../event-bus.js";
 import { toView } from "../lib/stream-view.js";
-
-const MAX_UINT64 = 18446744073709551615n;
-
-function parseStreamId(raw: string | undefined): bigint | null {
-  if (raw === undefined) return null;
-
-  const value = raw.trim();
-  if (value.length === 0 || !/^\d+$/.test(value)) return null;
-
-  try {
-    const parsed = BigInt(value);
-    if (parsed < 0n || parsed > MAX_UINT64) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
+import { parseStreamId } from "../lib/stream-id.js";
 
 // Maximum concurrent SSE connections per instance to prevent resource exhaustion
 const MAX_SSE_CONNECTIONS = 1000;

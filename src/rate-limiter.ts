@@ -11,6 +11,7 @@
 
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { errorCodeForStatus } from "./error-redaction.js";
+import { rateLimitedTotal } from "./metrics.js";
 
 export type RouteGroup = "detail" | "list" | "summary" | "default";
 
@@ -92,30 +93,20 @@ export function createRateLimiterHook(config: RateLimiterConfig) {
     // Get or initialize client state
     let clientState = clientStates.get(request.ip);
     if (!clientState) {
-      // Evict oldest clients if we've hit the tracking limit
+      // Evict the least recently used client if we've hit the tracking limit.
+      // Map iteration order is maintained as an LRU queue, so this is O(1).
       if (clientStates.size >= config.maxTrackedClients) {
-        // Remove expired windows first
-        for (const [ip, state] of clientStates) {
-          let hasActive = false;
-          for (const window of state.values()) {
-            if (window.resetAt > now) {
-              hasActive = true;
-              break;
-            }
-          }
-          if (!hasActive) {
-            clientStates.delete(ip);
-          }
-        }
-        // If still at capacity, evict the oldest entry
-        if (clientStates.size >= config.maxTrackedClients) {
-          const oldestIp = clientStates.keys().next().value;
-          if (oldestIp !== undefined) {
-            clientStates.delete(oldestIp);
-          }
+        const leastRecentlyUsedIp = clientStates.keys().next().value;
+        if (leastRecentlyUsedIp !== undefined) {
+          clientStates.delete(leastRecentlyUsedIp);
         }
       }
       clientState = new Map();
+      clientStates.set(request.ip, clientState);
+    } else {
+      // Refresh the client's position on every request, including rejected
+      // requests, so active clients are not evicted ahead of idle clients.
+      clientStates.delete(request.ip);
       clientStates.set(request.ip, clientState);
     }
 
@@ -129,6 +120,7 @@ export function createRateLimiterHook(config: RateLimiterConfig) {
     // Check if limit is exceeded
     if (window.requests >= limits.max) {
       const retryAfter = Math.max(1, Math.ceil((window.resetAt - now) / 1000));
+      rateLimitedTotal.inc({ group });
       return reply
         .header("Retry-After", String(retryAfter))
         .status(429)
