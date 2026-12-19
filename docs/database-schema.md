@@ -23,12 +23,15 @@ Stores the current state of each token vesting stream as seen on-chain.
   * `createdLedger` (`Int`): Ledger height in which the stream was created on-chain.
   * `updatedLedger` (`Int`): Ledger height of the most recent contract event applied to this stream.
   * `lastEventId` (`String?`): RPC `TOID-index` event ID of the last event applied to this stream. Used to ensure event application idempotency.
+  * `chainCreatedAt` (`BigInt?`): On-chain creation timestamp in Unix seconds (`created_at`).
+  * `reference` (`Bytes?`): Optional 0–64-byte external reference attached at stream creation.
   * `createdAt` (`DateTime`): Database row creation timestamp.
   * `updatedAt` (`DateTime`): Database row last update timestamp.
 * **Indexes**:
   * `[sender, streamId(sort: Desc)]` - Optimized querying for streams created by a sender.
   * `[recipient, streamId(sort: Desc)]` - Optimized querying for streams received by an address.
   * `[token, streamId(sort: Desc)]` - Optimized querying by token asset.
+  * `[reference]` - Equals lookups by external reference.
 
 ---
 
@@ -38,7 +41,7 @@ Append-only audit log of all decoded contract events emitted by the TricklePay s
 
 #### What the table is for
 
-`IndexedEvent` maintains a permanent, immutable audit log of every supported contract event (`created`, `withdrawn`, `cancelled`) observed on the Stellar blockchain. While the `Stream` table retains only the latest mutable state of each stream, `IndexedEvent` captures the complete historical timeline. It serves:
+`IndexedEvent` maintains a permanent, immutable audit log of every supported contract event (`created`, `withdrawn`, `cancelled`, `topped_up`, `recipient_transferred`) observed on the Stellar blockchain. While the `Stream` table retains only the latest mutable state of each stream, `IndexedEvent` captures the complete historical timeline. It serves:
 - **Auditability and Incident Review**: Enables operators and auditors to inspect historical contract actions, verify state transitions, and review transaction hashes and ledger numbers.
 - **Stream History Inspection**: Powers the historical timeline API (`GET /streams/:id/events`), allowing users to inspect the lifecycle of a stream from creation to withdrawals and cancellation.
 - **Replay and Reconciliation Verification**: Provides an immutable ledger against which current stream balances and state can be cross-checked during investigations.
@@ -49,19 +52,20 @@ A single row represents a unique contract event emitted on-chain by the TrickleP
 
 * **Fields**:
   * `eventId` (`String`, Primary Key): The Soroban RPC's `TOID-index` event identifier, unique per event on chain and ordered chronologically.
-  * `kind` (`String`): Event kind, strictly matching one of the supported contract events: `"created"`, `"withdrawn"`, or `"cancelled"`.
+  * `kind` (`String`): Event kind, strictly matching one of the supported contract events: `"created"`, `"withdrawn"`, `"cancelled"`, `"topped_up"`, or `"recipient_transferred"`.
   * `streamId` (`String`): The stream identifier associated with the event, stored as a string to avoid bigint serialization dependencies.
   * `ledger` (`Int`): Ledger sequence number in which the transaction emitting this event was closed.
   * `txHash` (`String`): Hex-encoded transaction hash containing the contract invocation.
   * `sender` (`String?`): Stellar account address of the stream creator; present on `created` events.
-  * `recipient` (`String?`): Stellar account address of the stream recipient; present on `created` and `withdrawn` events.
+  * `recipient` (`String?`): Stellar account address of the stream recipient; present on `created`, `withdrawn`, and `cancelled` events, and the new recipient on `recipient_transferred` events.
+  * `destination` (`String?`): Destination address carried by events that include one.
   * `token` (`String?`): Contract address / token identifier of the asset being streamed; present on `created` events.
-  * `totalAmount` (`Decimal(40, 0)?`): Initial stream deposit amount in smallest token units (e.g. stroops/base units, up to uint128); present on `created` events.
-  * `amount` (`Decimal(40, 0)?`): Amount withdrawn in smallest token units; present on `withdrawn` events.
+  * `totalAmount` (`Decimal(40, 0)?`): Initial stream deposit amount on `created` events, or the new total after a top-up on `topped_up` events, in smallest token units (up to uint128).
+  * `amount` (`Decimal(40, 0)?`): Amount withdrawn on `withdrawn` events, or the amount added on `topped_up` events, in smallest token units.
   * `recipientAmount` (`Decimal(40, 0)?`): Vested unwithdrawn balance still claimable by the recipient after cancellation in smallest token units; present on `cancelled` events.
   * `senderRefund` (`Decimal(40, 0)?`): Unvested deposit refunded to sender upon cancellation in smallest token units; present on `cancelled` events.
   * `startTime` (`BigInt?`): Stream start time as a Unix timestamp in seconds; present on `created` events.
-  * `endTime` (`BigInt?`): Stream scheduled end time as a Unix timestamp in seconds; present on `created` events.
+  * `endTime` (`BigInt?`): Stream end time as a Unix timestamp in seconds; present on `created` events and the new end time on `topped_up` events.
   * `cliffTime` (`BigInt?`): Stream cliff time as a Unix timestamp in seconds; present on `created` events.
   * `closedAt` (`BigInt?`): Ledger close time as a Unix timestamp in seconds when the event was emitted on-chain.
   * `createdAt` (`DateTime`): Database timestamp when the record was inserted (`@default(now())`).
@@ -99,7 +103,7 @@ Records contract events that the indexer failed to process or apply to PostgreSQ
 * **Purpose**: Allows indexer operations to continue without dropping malformed or unprocessable events, giving operators a dedicated table to inspect and retry via `npm run replay-failed-events`.
 * **Fields**:
   * `eventId` (`String`, Primary Key): Soroban RPC `TOID-index` event ID.
-  * `kind` (`String`): Event type (`Created`, `Withdrawn`, `Cancelled`, or `"unknown"`).
+  * `kind` (`String`): Event type (`created`, `withdrawn`, `cancelled`, `topped_up`, `recipient_transferred`, or `unknown`).
   * `streamId` (`String?`): Associated stream identifier if decodable.
   * `ledger` (`Int`): Ledger height of the failing event.
   * `txHash` (`String?`): Transaction hash when available; null for older rows or unavailable hashes.

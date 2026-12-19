@@ -37,31 +37,124 @@ interface ClientWindow {
 // Per-client, per-group rate limit state.
 type ClientState = Map<RouteGroup, ClientWindow>;
 
+const BYPASS_EXACT_PATHS = new Set([
+  "/health",
+  "/v1/health",
+  "/ready",
+  "/v1/ready",
+  "/metrics",
+  "/v1/metrics",
+]);
+
+const LIST_PATHS = new Set([
+  "/streams",
+  "/v1/streams",
+  "/tokens",
+  "/v1/tokens",
+]);
+
+const STREAM_DETAIL_PATTERN = /^\/(?:v1\/)?streams\/\d+(?:\/events|\/schedule)?$/;
+
 /**
  * Determines which rate limit group a request belongs to based on its path.
  */
 export function classifyRoute(pathname: string): RouteGroup {
-  // Summary endpoints are the most expensive
   if (pathname.includes("/summary")) {
     return "summary";
   }
-  // List endpoints
-  if (pathname === "/streams" || pathname === "/v1/streams" || pathname === "/tokens" || pathname === "/v1/tokens") {
+  if (LIST_PATHS.has(pathname)) {
     return "list";
   }
-  // Detail endpoints (single resource reads)
-  if (pathname.match(/^\/(?:v1\/)?streams\/\d+(?:\/events|\/schedule)?$/)) {
+  if (STREAM_DETAIL_PATTERN.test(pathname)) {
     return "detail";
   }
-  // Everything else uses the default bucket
   return "default";
 }
 
-/**
- * Checks if an address is in the allowlist.
- */
+function extractPathname(rawUrl: string | undefined): string | null {
+  if (!rawUrl) {
+    return null;
+  }
+  const queryIndex = rawUrl.indexOf("?");
+  const pathname = queryIndex === -1 ? rawUrl : rawUrl.slice(0, queryIndex);
+  return pathname.length > 0 ? pathname : null;
+}
+
+function isBypassedPath(pathname: string | null): boolean {
+  return pathname === null || BYPASS_EXACT_PATHS.has(pathname);
+}
+
 function isAllowlistedAddress(ip: string, allowlist: readonly string[]): boolean {
   return allowlist.includes(ip);
+}
+
+function hasActiveWindow(state: ClientState, now: number): boolean {
+  for (const window of state.values()) {
+    if (window.resetAt > now) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function evictClientsIfNeeded(
+  clientStates: Map<string, ClientState>,
+  maxTrackedClients: number,
+  now: number,
+): void {
+  const cap = Math.max(1, maxTrackedClients);
+  if (clientStates.size < cap) {
+    return;
+  }
+
+  for (const [ip, state] of clientStates) {
+    if (!hasActiveWindow(state, now)) {
+      clientStates.delete(ip);
+    }
+  }
+
+  while (clientStates.size >= cap) {
+    const oldestIp = clientStates.keys().next().value;
+    if (oldestIp === undefined) {
+      break;
+    }
+    clientStates.delete(oldestIp);
+  }
+}
+
+function getOrCreateClientState(
+  clientStates: Map<string, ClientState>,
+  ip: string,
+  maxTrackedClients: number,
+  now: number,
+): ClientState {
+  const existing = clientStates.get(ip);
+  if (existing) {
+    // Refresh insertion order so recently active clients are evicted last.
+    clientStates.delete(ip);
+    clientStates.set(ip, existing);
+    return existing;
+  }
+
+  evictClientsIfNeeded(clientStates, maxTrackedClients, now);
+  const created: ClientState = new Map();
+  clientStates.set(ip, created);
+  return created;
+}
+
+function getOrResetWindow(
+  clientState: ClientState,
+  group: RouteGroup,
+  limits: RouteGroupLimits,
+  now: number,
+): ClientWindow {
+  const current = clientState.get(group);
+  if (!current || current.resetAt <= now) {
+    const next: ClientWindow = { requests: 0, resetAt: now + limits.windowMs };
+    clientState.set(group, next);
+    return next;
+  }
+  return current;
 }
 
 /**
@@ -72,23 +165,25 @@ export function createRateLimiterHook(config: RateLimiterConfig) {
 
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     const now = Date.now();
+    const pathname = extractPathname(request.raw.url);
 
-    // Health, readiness, and metrics endpoints are never rate limited
-    const pathname = request.raw.url?.split("?")[0];
-    if (!pathname || pathname === "/health" || pathname === "/v1/health" || 
-        pathname === "/ready" || pathname === "/v1/ready" || 
-        pathname === "/metrics" || pathname === "/v1/metrics") {
+    if (isBypassedPath(pathname)) {
       return;
     }
 
-    // Allowlisted addresses bypass rate limiting
     if (config.allowlist.length > 0 && isAllowlistedAddress(request.ip, config.allowlist)) {
       return;
     }
 
-    // Classify the route to determine which bucket to check
-    const group = classifyRoute(pathname);
+    const group = classifyRoute(pathname ?? "/");
     const limits = config.groups[group];
+    const clientState = getOrCreateClientState(
+      clientStates,
+      request.ip,
+      config.maxTrackedClients,
+      now,
+    );
+    const window = getOrResetWindow(clientState, group, limits, now);
 
     // Get or initialize client state
     let clientState = clientStates.get(request.ip);
@@ -132,7 +227,6 @@ export function createRateLimiterHook(config: RateLimiterConfig) {
         });
     }
 
-    // Increment request count
     window.requests += 1;
   };
 }

@@ -20,6 +20,8 @@ import { streamRoutes } from "./routes/streams.js";
 
 import { streamUpdateRoutes } from "./routes/stream-updates.js";
 
+import { registerHealthRoutes } from "./health-routes.js";
+
 import { buildServer } from "./server.js";
 
 import { createShutdown } from "./shutdown.js";
@@ -46,6 +48,11 @@ async function main(): Promise<void> {
       await v1Instance.register(streamUpdateRoutes);
       await v1Instance.register(statusRoutes, { startLedger: config.startLedger, poller: null as any });
       await v1Instance.register(metricsRoutes, { token: config.metricsToken });
+      registerHealthRoutes(
+        v1Instance,
+        config.readinessRetryAfterSeconds,
+        config.readyMaxStalenessMs,
+      );
     },
     { prefix: "/v1" },
   );
@@ -61,7 +68,10 @@ async function main(): Promise<void> {
   await app.register(adminRoutes(config));
 
   // Transient errors after the startup check are retried in the background.
-  poller.start().catch((err) => logger.error({ err }, "indexer stopped"));
+  poller.start().catch((err) => {
+    logger.error({ err }, "indexer stopped");
+    process.exit(1);
+  });
 
   // Graceful shutdown order (poller -> HTTP server -> database) is documented
   // and unit-tested in ./shutdown.ts.

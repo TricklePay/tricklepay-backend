@@ -3,25 +3,71 @@
 // events as the indexer applies them, removing the need to poll the detail
 // endpoint for withdrawals and cancellations.
 
+import type { ServerResponse } from "node:http";
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { getStream } from "../repositories/streams.js";
 import { sendError } from "../lib/response.js";
 import { streamEventBus, type StreamUpdateEvent } from "../event-bus.js";
+import {
+  DEFAULT_SSE_HEARTBEAT_INTERVAL_MS,
+  DEFAULT_SSE_TIMEOUT_MS,
+  MAX_SSE_CONNECTIONS,
+} from "../lib/sse-limits.js";
 import { toView } from "../lib/stream-view.js";
 import { parseStreamId } from "../lib/stream-id.js";
 
-// Maximum concurrent SSE connections per instance to prevent resource exhaustion
-const MAX_SSE_CONNECTIONS = 1000;
-
-// Connection timeout: close idle connections after 5 minutes
-const SSE_TIMEOUT_MS = 5 * 60 * 1000;
-
-// Heartbeat interval: send keepalive comments every 30 seconds
-const HEARTBEAT_INTERVAL_MS = 30 * 1000;
+export interface StreamUpdateRoutesOptions {
+  /** Maximum concurrent SSE connections per process. */
+  maxConnections?: number;
+  /** Close idle connections after this many milliseconds. */
+  timeoutMs?: number;
+  /** Send a keepalive comment every this many milliseconds. */
+  heartbeatIntervalMs?: number;
+}
 
 let activeConnections = 0;
 
-export async function streamUpdateRoutes(app: FastifyInstance): Promise<void> {
+/** Number of currently open SSE connections. */
+export function getActiveSseConnectionCount(): number {
+  return activeConnections;
+}
+
+export async function streamUpdateRoutes(
+  app: FastifyInstance,
+  opts: StreamUpdateRoutesOptions = {},
+): Promise<void> {
+  const maxConnections = opts.maxConnections ?? MAX_SSE_CONNECTIONS;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_SSE_TIMEOUT_MS;
+  const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_SSE_HEARTBEAT_INTERVAL_MS;
+  // Responses owned by this registration, so closing the server can end every
+  // open stream instead of waiting for its idle timeout.
+  const openStreams = new Set<ServerResponse>();
+  // preClose runs before Fastify calls server.close(), so ending the streams
+  // here lets app.close() resolve without waiting for open SSE connections.
+  app.addHook("preClose", async () => {
+    for (const raw of openStreams) {
+      if (raw.destroyed) continue;
+      if (raw.writableEnded) {
+        // The stream already ended; only the keep-alive socket is left.
+        raw.destroy();
+        continue;
+      }
+      try {
+        // Finish the chunked response, then close the socket so Fastify's
+        // server.close() does not wait for the keep-alive timeout.
+        raw.end(() => {
+          if (!raw.destroyed) raw.destroy();
+        });
+      } catch {
+        raw.destroy();
+      }
+    }
+    openStreams.clear();
+  });
+  if (!app.getSchema(RATE_LIMITED_RESPONSE_SCHEMA_ID)) app.addSchema(rateLimitedResponseSchema);
+  if (!app.getSchema(SERVER_ERROR_RESPONSE_SCHEMA_ID)) app.addSchema(serverErrorResponseSchema);
+
   app.get(
     "/streams/:id/updates",
     {
@@ -47,7 +93,11 @@ export async function streamUpdateRoutes(app: FastifyInstance): Promise<void> {
         response: {
           200: {
             description: "Server-Sent Events stream. Each event has type 'update' and carries the stream view as JSON data.",
-            type: "string",
+            content: {
+              "text/event-stream": {
+                schema: { type: "string" },
+              },
+            },
             headers: {
               "Content-Type": {
                 type: "string",
@@ -83,6 +133,12 @@ export async function streamUpdateRoutes(app: FastifyInstance): Promise<void> {
               requestId: { type: "string" },
             },
           },
+          429: {
+            $ref: RATE_LIMITED_RESPONSE_SCHEMA_ID,
+          },
+          500: {
+            $ref: SERVER_ERROR_RESPONSE_SCHEMA_ID,
+          },
           503: {
             type: "object",
             properties: {
@@ -108,7 +164,7 @@ export async function streamUpdateRoutes(app: FastifyInstance): Promise<void> {
       }
 
       // Enforce connection limit
-      if (activeConnections >= MAX_SSE_CONNECTIONS) {
+      if (activeConnections >= maxConnections) {
         return sendError(
           reply,
           request,
@@ -121,20 +177,36 @@ export async function streamUpdateRoutes(app: FastifyInstance): Promise<void> {
       activeConnections += 1;
       request.log.info({ streamId: streamId.toString() }, "SSE connection opened");
 
-      // Set SSE headers
-      reply.raw.writeHead(200, {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache, no-transform",
-        "Connection": "keep-alive",
-        "X-Accel-Buffering": "no", // Disable nginx buffering
-      });
+      // Fastify's onSend hooks do not run for a raw streaming response, so
+      // apply the headers Fastify and its plugins have stored on the reply
+      // before taking ownership of the socket. This preserves request ids,
+      // CORS and security headers while keeping the stream unbuffered.
+      applyRequestIdHeader(request, reply);
+      const responseHeaders: Record<string, string | string[]> = {};
+      for (const [key, value] of Object.entries(reply.getHeaders())) {
+        if (value === undefined) continue;
+        responseHeaders[key] = Array.isArray(value) ? value : String(value);
+      }
+      responseHeaders["Content-Type"] = "text/event-stream";
+      responseHeaders["Cache-Control"] = "no-cache, no-transform";
+      responseHeaders.Connection = "keep-alive";
+      responseHeaders["X-Accel-Buffering"] = "no"; // Disable nginx buffering
+      reply.hijack();
+      reply.raw.writeHead(200, responseHeaders);
+      reply.raw.flushHeaders();
+      openStreams.add(reply.raw);
 
       // Send initial comment to establish the connection
       reply.raw.write(": connected\n\n");
 
       let timeoutHandle: NodeJS.Timeout | null = null;
       let heartbeatHandle: NodeJS.Timeout | null = null;
+      let unsubscribe: (() => void) | null = null;
       let cleanedUp = false;
+      let resolveDone: (() => void) | null = null;
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
 
       const cleanup = () => {
         if (cleanedUp) return;
@@ -142,8 +214,12 @@ export async function streamUpdateRoutes(app: FastifyInstance): Promise<void> {
 
         if (timeoutHandle) clearTimeout(timeoutHandle);
         if (heartbeatHandle) clearInterval(heartbeatHandle);
-        unsubscribe();
+        unsubscribe?.();
+        unsubscribe = null;
+        openStreams.delete(reply.raw);
         activeConnections -= 1;
+        resolveDone?.();
+        resolveDone = null;
         request.log.info({ streamId: streamId.toString() }, "SSE connection closed");
       };
 
@@ -152,63 +228,87 @@ export async function streamUpdateRoutes(app: FastifyInstance): Promise<void> {
         timeoutHandle = setTimeout(() => {
           request.log.info({ streamId: streamId.toString() }, "SSE connection timed out");
           reply.raw.end();
-        }, SSE_TIMEOUT_MS);
+        }, timeoutMs);
       };
 
       // Set initial timeout
       resetTimeout();
 
-      // Send heartbeat comments to keep the connection alive
-      heartbeatHandle = setInterval(() => {
+      const onHeartbeatFailure = (err: unknown) => {
+        if (cleanedUp) return;
+        request.log.warn({ err, streamId: streamId.toString() }, "SSE heartbeat failed");
+        cleanup();
         if (!reply.raw.destroyed) {
-          reply.raw.write(": heartbeat\n\n");
+          reply.raw.destroy();
         }
-      }, HEARTBEAT_INTERVAL_MS);
+      };
+
+      // Send heartbeat comments to keep the connection alive. A dead or
+      // unwritable socket is cleaned up here so vanished clients do not keep
+      // timers and connection slots until the idle timeout fires.
+      heartbeatHandle = setInterval(() => {
+        if (cleanedUp) return;
+        if (reply.raw.destroyed || reply.raw.writableEnded) {
+          cleanup();
+          return;
+        }
+        try {
+          reply.raw.write(": heartbeat\n\n", (err) => {
+            if (err) {
+              onHeartbeatFailure(err);
+            }
+          });
+        } catch (err) {
+          onHeartbeatFailure(err);
+        }
+      }, heartbeatIntervalMs);
 
       // Subscribe to stream updates
-      const unsubscribe = streamEventBus.onStreamUpdate(streamId, (update: StreamUpdateEvent) => {
-        if (reply.raw.destroyed) {
+      unsubscribe = streamEventBus.onStreamUpdate(streamId, (update: StreamUpdateEvent) => {
+        if (cleanedUp || reply.raw.destroyed || reply.raw.writableEnded) {
           cleanup();
           return;
         }
 
         try {
-          // Fetch the current stream state to include live vested/withdrawable amounts
-          getStream({ streamId: update.streamId })
-            .then((currentStream) => {
-              if (!currentStream || reply.raw.destroyed) return;
+          // The event already carries the row written by the indexer, so the
+          // view is derived at send time without a database read per viewer.
+          const view = toView(update.stream);
+          const eventData = {
+            kind: update.kind,
+            stream: view,
+          };
 
-              const view = toView(currentStream);
-              const eventData = {
-                kind: update.kind,
-                stream: view,
-              };
+          // Send SSE event
+          reply.raw.write(`event: update\n`);
+          reply.raw.write(`data: ${JSON.stringify(eventData)}\n\n`, (err) => {
+            if (err) {
+              onHeartbeatFailure(err);
+            }
+          });
 
-              // Send SSE event
-              reply.raw.write(`event: update\n`);
-              reply.raw.write(`data: ${JSON.stringify(eventData)}\n\n`);
-
-              // Reset timeout on each event
-              resetTimeout();
-            })
-            .catch((err) => {
-              request.log.error({ err, streamId: streamId.toString() }, "failed to fetch stream for SSE");
-            });
+          // Reset timeout on each event
+          resetTimeout();
         } catch (err) {
           request.log.error({ err, streamId: streamId.toString() }, "failed to send SSE event");
-          reply.raw.end();
+          cleanup();
+          if (!reply.raw.destroyed) {
+            reply.raw.destroy();
+          }
         }
       });
 
-      // Clean up when client disconnects
+      // Clean up when the client disconnects or the response ends.
       request.raw.on("close", cleanup);
       request.raw.on("error", cleanup);
+      reply.raw.on("close", cleanup);
+      reply.raw.on("finish", cleanup);
+      if (reply.raw.destroyed || reply.raw.writableEnded) {
+        cleanup();
+      }
 
-      // Keep the connection open
-      await new Promise<void>((resolve) => {
-        reply.raw.on("close", resolve);
-        reply.raw.on("finish", resolve);
-      });
+      // Keep the connection open until cleanup or disconnect resolves it.
+      await done;
     },
   );
 }

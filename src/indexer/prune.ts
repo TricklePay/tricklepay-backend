@@ -23,8 +23,7 @@ Options:
   --json               Output result as JSON
   --help, -h           Show this help message
 
-Example:
-  tsx src/indexer/prune.ts --older-than=30d --dry-run`;
+Example: tsx src/indexer/prune.ts --older-than=30d --dry-run`;
 
 /**
  * Parses a human-readable age string (e.g. "30d", "60 days", "24h", "30") into a cutoff Date.

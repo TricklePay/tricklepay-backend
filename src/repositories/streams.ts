@@ -27,6 +27,8 @@ export interface UpsertStreamInput {
   cancelled: boolean;
   ledger: number;
   eventId?: string;
+  chainCreatedAt?: bigint | null;
+  reference?: Uint8Array | null;
 }
 
 // A stream at creation: the `created` event carries every field, with
@@ -42,6 +44,8 @@ export interface InsertStreamInput {
   cliffTime: bigint;
   ledger: number;
   eventId: string;
+  chainCreatedAt?: bigint | null;
+  reference?: Uint8Array | null;
 }
 
 export interface WithdrawalInput {
@@ -62,24 +66,52 @@ export interface CancellationInput {
   eventId: string;
 }
 
+export interface TopUpInput {
+  streamId: bigint;
+  addedAmount: bigint;
+  newTotalAmount: bigint;
+  newEndTime: bigint;
+  ledger: number;
+  eventId: string;
+}
+
+export interface RecipientTransferInput {
+  streamId: bigint;
+  newRecipient: string;
+  ledger: number;
+  eventId: string;
+}
+
 // What a write driven by a single event did. `missing` means the stream is not
 // stored, so the delta has nothing to apply to and the caller has to fall back
 // to reading full state; `duplicate` means the event had already been applied
-// and was correctly ignored.
-export type ApplyResult = "applied" | "duplicate" | "missing";
+// and was correctly ignored; `stale` means a newer event has already been
+// applied, so this event is older than the stream mirror.
+export type ApplyResult = "applied" | "duplicate" | "missing" | "stale";
+
+export type SortKey = "streamId" | "endTime" | "totalAmount" | "createdLedger";
+export type SortDirection = "asc" | "desc";
 
 export interface StreamFilter {
   ids?: bigint[];
   sender?: string;
   recipient?: string;
+  participant?: string;
   token?: string;
   cancelled?: boolean;
   status?: "pending" | "streaming" | "completed" | "cancelled";
-  cursor?: bigint;
+  cursor?: string | bigint;
   limit?: number;
   offset?: number;
   minAmount?: bigint;
   maxAmount?: bigint;
+  createdAfterLedger?: number;
+  createdBeforeLedger?: number;
+  startsAfter?: bigint;
+  startsBefore?: bigint;
+  reference?: Uint8Array;
+  sortKey?: SortKey;
+  sortDirection?: SortDirection;
 }
 
 export interface StreamListResult {
@@ -87,17 +119,67 @@ export interface StreamListResult {
   nextCursor?: string;
 }
 
-export function encodeCursor(streamId: bigint): string {
-  const payload = JSON.stringify({ streamId: streamId.toString() });
+interface CursorData {
+  streamId: bigint;
+  sortKey?: SortKey;
+  sortDirection?: SortDirection;
+  sortValue?: string;
+}
+
+export function encodeCursor(
+  streamId: bigint,
+  sortKey?: SortKey,
+  sortDirection?: SortDirection,
+  sortValue?: bigint | number,
+): string {
+  // The stream id is a bigint, which JSON.stringify cannot serialize, so it is
+  // written as a decimal string and parsed back in decodeCursor.
+  const data = {
+    streamId: streamId.toString(),
+    ...(sortKey && { sortKey }),
+    ...(sortDirection && { sortDirection }),
+    ...(sortValue !== undefined && { sortValue: sortValue.toString() }),
+  };
+  const payload = JSON.stringify(data);
   return Buffer.from(payload, "utf8").toString("base64url");
 }
 
-export function decodeCursor(raw: string): bigint | null {
+export function decodeCursor(raw: string): CursorData | null {
   try {
     const decoded = Buffer.from(raw, "base64url").toString("utf8");
     const parsed = JSON.parse(decoded);
     if (parsed && typeof parsed.streamId === "string") {
-      return parseStreamId(parsed.streamId);
+      // The stream id must fit the database's signed BIGINT range (#796).
+      const streamId = parseStreamId(parsed.streamId);
+      if (streamId === null) return null;
+
+      const result: CursorData = { streamId };
+
+      if (parsed.sortKey) {
+        if (!["streamId", "endTime", "totalAmount", "createdLedger"].includes(parsed.sortKey)) {
+          return null;
+        }
+        result.sortKey = parsed.sortKey;
+      }
+
+      if (parsed.sortDirection) {
+        if (!["asc", "desc"].includes(parsed.sortDirection)) {
+          return null;
+        }
+        result.sortDirection = parsed.sortDirection;
+      }
+
+      if (parsed.sortValue !== undefined) {
+        // A sort value is re-parsed with BigInt() when the cursor is applied,
+        // so anything that is not a plain integer string is rejected here as
+        // an invalid cursor rather than failing later.
+        if (typeof parsed.sortValue !== "string" || !/^-?\d+$/.test(parsed.sortValue)) {
+          return null;
+        }
+        result.sortValue = parsed.sortValue;
+      }
+
+      return result;
     }
   } catch {
     // fall through to null
@@ -149,8 +231,13 @@ export async function upsertStream(input: UpsertStreamInput, tx: Prisma.Transact
       createdLedger: input.ledger,
       updatedLedger: input.ledger,
       lastEventId: input.eventId,
+      ...(input.chainCreatedAt !== undefined ? { chainCreatedAt: input.chainCreatedAt } : {}),
+      ...(input.reference !== undefined
+        ? { reference: input.reference ? Buffer.from(input.reference) : null }
+        : {}),
     },
     update: {
+      recipient: input.recipient,
       totalAmount,
       withdrawn,
       startTime: input.startTime,
@@ -159,6 +246,10 @@ export async function upsertStream(input: UpsertStreamInput, tx: Prisma.Transact
       cancelled: input.cancelled,
       updatedLedger: input.ledger,
       lastEventId: input.eventId,
+      ...(input.chainCreatedAt !== undefined ? { chainCreatedAt: input.chainCreatedAt } : {}),
+      ...(input.reference !== undefined
+        ? { reference: input.reference ? Buffer.from(input.reference) : null }
+        : {}),
     },
   });
   });
@@ -186,6 +277,10 @@ export async function insertStream(input: InsertStreamInput, tx: Prisma.Transact
         createdLedger: input.ledger,
         updatedLedger: input.ledger,
         lastEventId: input.eventId,
+        ...(input.chainCreatedAt !== undefined ? { chainCreatedAt: input.chainCreatedAt } : {}),
+        ...(input.reference !== undefined
+          ? { reference: input.reference ? Buffer.from(input.reference) : null }
+          : {}),
       },
     ],
     skipDuplicates: true,
@@ -195,7 +290,7 @@ export async function insertStream(input: InsertStreamInput, tx: Prisma.Transact
     indexedStreams.inc();
     return "applied";
   }
-  return "duplicate";
+  return classifyMiss(input.streamId, input.eventId, tx);
   });
 }
 
@@ -214,7 +309,7 @@ export async function applyWithdrawal(input: WithdrawalInput, tx: Prisma.Transac
   });
 
   if (result.count > 0) return "applied";
-  return classifyMiss(input.streamId, tx);
+  return classifyMiss(input.streamId, input.eventId, tx);
   });
 }
 
@@ -245,7 +340,8 @@ export async function applyCancellation(input: CancellationInput, tx: Prisma.Tra
       },
     });
 
-    return result.count > 0 ? "applied" : "duplicate";
+    if (result.count > 0) return "applied";
+    return classifyMiss(input.streamId, input.eventId, t);
   };
 
   // If already in a tx, just run it. Otherwise start one to guard the read-modify-write.
@@ -256,14 +352,64 @@ export async function applyCancellation(input: CancellationInput, tx: Prisma.Tra
   });
 }
 
-// Tells the two reasons a guarded update matched nothing apart: the stream was
-// never stored, or the event had already been applied to it.
-async function classifyMiss(streamId: bigint, tx: Prisma.TransactionClient = prisma): Promise<ApplyResult> {
-  const exists = await tx.stream.findUnique({
-    where: { streamId },
-    select: { streamId: true },
+// Applies a `topped_up` event. The contract emits the new total amount and
+// new end time so the stored stream updates both fields atomically.
+export async function applyTopUp(input: TopUpInput, tx: Prisma.TransactionClient = prisma): Promise<ApplyResult> {
+  return measureRepositoryCall("applyTopUp", async () => {
+    const result = await tx.stream.updateMany({
+      where: notYetApplied(input.streamId, input.eventId),
+      data: {
+        totalAmount: decimal(input.newTotalAmount),
+        endTime: input.newEndTime,
+        updatedLedger: input.ledger,
+        lastEventId: input.eventId,
+      },
+    });
+
+    if (result.count > 0) return "applied";
+    return classifyMiss(input.streamId, input.eventId, tx);
   });
-  return exists ? "duplicate" : "missing";
+}
+
+// Applies a `recipient_transferred` event by updating the stream's recipient.
+export async function applyRecipientTransfer(
+  input: RecipientTransferInput,
+  tx: Prisma.TransactionClient = prisma,
+): Promise<ApplyResult> {
+  return measureRepositoryCall("applyRecipientTransfer", async () => {
+    const result = await tx.stream.updateMany({
+      where: notYetApplied(input.streamId, input.eventId),
+      data: {
+        recipient: input.newRecipient,
+        updatedLedger: input.ledger,
+        lastEventId: input.eventId,
+      },
+    });
+
+    if (result.count > 0) return "applied";
+    return classifyMiss(input.streamId, input.eventId, tx);
+  });
+}
+
+// Tells the reasons a guarded write matched nothing apart: the stream was
+// never stored, the event was already applied, or the stream has already moved
+// on to a newer event. Event ids sort chronologically.
+function classifyMissedEvent(lastEventId: string | null, eventId: string): ApplyResult {
+  if (lastEventId !== null && lastEventId > eventId) return "stale";
+  return "duplicate";
+}
+
+async function classifyMiss(
+  streamId: bigint,
+  eventId: string,
+  tx: Prisma.TransactionClient = prisma,
+): Promise<ApplyResult> {
+  const stored = await tx.stream.findUnique({
+    where: { streamId },
+    select: { lastEventId: true },
+  });
+  if (!stored) return "missing";
+  return classifyMissedEvent(stored.lastEventId, eventId);
 }
 
 export async function getStream({ streamId }: { streamId: bigint }): Promise<Stream | null> {
@@ -294,21 +440,93 @@ function whereFromFilter(filter: StreamFilter, now?: bigint): Prisma.StreamWhere
   const where: Prisma.StreamWhereInput = {};
   if (filter.sender) where.sender = filter.sender;
   if (filter.recipient) where.recipient = filter.recipient;
+  if (filter.participant) where.OR = [{ sender: filter.participant }, { recipient: filter.participant }];
   if (filter.token) where.token = filter.token;
+  if (filter.reference !== undefined) where.reference = Buffer.from(filter.reference);
   if (filter.cancelled !== undefined) where.cancelled = filter.cancelled;
-  if (filter.ids !== undefined || filter.cursor !== undefined) {
+
+  if (filter.ids !== undefined) {
+    // PostgreSQL BIGINT cannot store the upper half of uint64. Those valid
+    // contract ids cannot match a row, so omit them before binding parameters.
+    where.streamId = { in: filter.ids.filter((id) => id <= 9223372036854775807n) };
+  }
+
+  // Handle cursor-based pagination with sort awareness
+  if (typeof filter.cursor === "bigint") {
+    const sortDirection = filter.sortDirection ?? "desc";
     where.streamId = {
-      // PostgreSQL BIGINT cannot store the upper half of uint64. Those valid
-      // contract ids cannot match a row, so omit them before binding parameters.
-      ...(filter.ids === undefined ? {} : { in: filter.ids.filter((id) => id <= 9223372036854775807n) }),
-      ...(filter.cursor === undefined ? {} : { lt: filter.cursor }),
+      ...(where.streamId as Prisma.BigIntFilter | undefined),
+      ...(sortDirection === "desc" ? { lt: filter.cursor } : { gt: filter.cursor }),
     };
+  } else if (filter.cursor) {
+    const cursorData = decodeCursor(filter.cursor);
+    if (cursorData) {
+      const sortKey = filter.sortKey ?? cursorData.sortKey ?? "streamId";
+      const sortDirection = filter.sortDirection ?? cursorData.sortDirection ?? "desc";
+
+      // Build the cursor condition based on the sort key
+      if (sortKey === "streamId") {
+        // Merge with the ids filter above instead of replacing it.
+        where.streamId = {
+          ...(where.streamId as Prisma.BigIntFilter | undefined),
+          ...(sortDirection === "desc" ? { lt: cursorData.streamId } : { gt: cursorData.streamId }),
+        };
+      } else if (cursorData.sortValue !== undefined) {
+        // For compound sort (sortKey + streamId tiebreaker), use OR condition
+        const sortValueBigInt = sortKey === "totalAmount"
+          ? BigInt(cursorData.sortValue)
+          : sortKey === "createdLedger"
+            ? Number(cursorData.sortValue)
+            : BigInt(cursorData.sortValue);
+
+        const sortField = sortKey === "totalAmount"
+          ? "totalAmount"
+          : sortKey === "createdLedger"
+            ? "createdLedger"
+            : "endTime";
+
+        const sortValueDecimal = sortKey === "totalAmount" || sortKey === "endTime"
+          ? decimal(sortValueBigInt as bigint)
+          : sortValueBigInt;
+
+        if (sortDirection === "desc") {
+          where.OR = [
+            { [sortField]: { lt: sortValueDecimal } },
+            {
+              [sortField]: sortValueDecimal,
+              streamId: { lt: cursorData.streamId },
+            },
+          ];
+        } else {
+          where.OR = [
+            { [sortField]: { gt: sortValueDecimal } },
+            {
+              [sortField]: sortValueDecimal,
+              streamId: { gt: cursorData.streamId },
+            },
+          ];
+        }
+      }
+    }
   }
 
   if (filter.minAmount !== undefined || filter.maxAmount !== undefined) {
     where.totalAmount = {
       ...(filter.minAmount === undefined ? {} : { gte: decimal(filter.minAmount) }),
       ...(filter.maxAmount === undefined ? {} : { lte: decimal(filter.maxAmount) }),
+    };
+  }
+
+  if (filter.createdAfterLedger !== undefined || filter.createdBeforeLedger !== undefined) {
+    where.createdLedger = {
+      ...(filter.createdAfterLedger === undefined ? {} : { gt: filter.createdAfterLedger }),
+      ...(filter.createdBeforeLedger === undefined ? {} : { lt: filter.createdBeforeLedger }),
+    };
+  }
+  if (filter.startsAfter !== undefined || filter.startsBefore !== undefined) {
+    where.startTime = {
+      ...(filter.startsAfter === undefined ? {} : { gt: filter.startsAfter }),
+      ...(filter.startsBefore === undefined ? {} : { lt: filter.startsBefore }),
     };
   }
 
@@ -325,10 +543,24 @@ export function orderByFromFilter(
   filter: StreamFilter,
 ): Prisma.StreamOrderByWithRelationInput[] {
   const orderBy: Prisma.StreamOrderByWithRelationInput[] = [];
+
+  // Address-based ordering (legacy behavior)
   if (filter.sender) orderBy.push({ sender: "asc" });
   else if (filter.recipient) orderBy.push({ recipient: "asc" });
   else if (filter.token) orderBy.push({ token: "asc" });
-  orderBy.push({ streamId: "desc" });
+
+  // Apply custom sort if specified
+  if (filter.sortKey && filter.sortKey !== "streamId") {
+    const direction = filter.sortDirection ?? "desc";
+    orderBy.push({ [filter.sortKey]: direction });
+  }
+
+  // streamId is always the final tiebreaker
+  const streamIdDirection = filter.sortKey && filter.sortKey !== "streamId"
+    ? filter.sortDirection ?? "desc"
+    : filter.sortDirection ?? "desc";
+  orderBy.push({ streamId: streamIdDirection });
+
   return orderBy;
 }
 
@@ -372,7 +604,22 @@ export async function listStreams(filter: StreamFilter, now?: bigint): Promise<S
 
   const streams = rows.slice(0, limit);
   const last = streams[streams.length - 1];
-  return { streams, nextCursor: encodeCursor(last.streamId) };
+
+  // Encode cursor with sort information
+  const sortKey = filter.sortKey ?? "streamId";
+  const sortDirection = filter.sortDirection ?? "desc";
+  const sortValue = sortKey === "endTime"
+    ? last.endTime
+    : sortKey === "totalAmount"
+      ? BigInt(last.totalAmount.toString())
+      : sortKey === "createdLedger"
+        ? last.createdLedger
+        : undefined;
+
+  return {
+    streams,
+    nextCursor: encodeCursor(last.streamId, sortKey, sortDirection, sortValue),
+  };
   });
 }
 
@@ -414,13 +661,14 @@ export async function aggregateStreams(where: Prisma.StreamWhereInput): Promise<
 export interface TokenSummary {
   token: string;
   count: number;
+  totalStreamed: string;
   totalAmount: string;
   total: string;
 }
 
 // Groups streams by token and returns the distinct tokens with stream count
-// and total escrowed amount. The sums run in Postgres over decimal columns so
-// amounts stay exact.
+// and total streamed amount, including completed and cancelled streams. The
+// sums run in Postgres over decimal columns so amounts stay exact.
 export async function listTokens(): Promise<TokenSummary[]> {
   return measureRepositoryCall("listTokens", async () => {
   const groups = await withQueryTimeout(
@@ -437,6 +685,7 @@ export async function listTokens(): Promise<TokenSummary[]> {
     return {
       token: group.token,
       count: group._count.streamId,
+      totalStreamed: totalAmount,
       totalAmount,
       total: totalAmount,
     };
@@ -455,6 +704,73 @@ export async function getAccountStreams(
     withQueryTimeout(prisma.stream.findMany({ where: { sender: address } })),
   ]);
   return { incoming, outgoing };
+  });
+}
+
+export interface AccountTokenTotals {
+  totalAmount: string;
+  total: string;
+  withdrawn: string;
+  vested: string;
+  withdrawable: string;
+}
+
+export interface AccountDirectionSummary {
+  count: number;
+  byToken: Record<string, AccountTokenTotals>;
+}
+
+export async function getAccountSummary(
+  address: string,
+  now: bigint,
+): Promise<{ incoming: AccountDirectionSummary; outgoing: AccountDirectionSummary }> {
+  return measureRepositoryCall("getAccountSummary", async () => {
+    const rows = await withQueryTimeout(prisma.$queryRaw<Array<{
+      direction: "incoming" | "outgoing";
+      token: string;
+      count: bigint;
+      totalAmount: Prisma.Decimal;
+      withdrawn: Prisma.Decimal;
+      vested: Prisma.Decimal;
+      withdrawable: Prisma.Decimal;
+    }>>`
+      WITH matched AS (
+        SELECT 'incoming'::text AS direction, "token", "totalAmount", "withdrawn", "startTime", "endTime", "cliffTime"
+        FROM "Stream" WHERE "recipient" = ${address}
+        UNION ALL
+        SELECT 'outgoing'::text AS direction, "token", "totalAmount", "withdrawn", "startTime", "endTime", "cliffTime"
+        FROM "Stream" WHERE "sender" = ${address}
+      ), evaluated AS (
+        SELECT direction, "token", "totalAmount", "withdrawn",
+          CASE
+            WHEN ${now} < "cliffTime" OR ${now} < "startTime" THEN 0::numeric
+            WHEN ${now} >= "endTime" THEN "totalAmount"
+            ELSE trunc("totalAmount" * (${now} - "startTime")::numeric / ("endTime" - "startTime")::numeric)
+          END AS vested
+        FROM matched
+      )
+      SELECT direction, "token", COUNT(*) AS count,
+        SUM("totalAmount") AS "totalAmount",
+        SUM("withdrawn") AS withdrawn,
+        SUM(vested) AS vested,
+        SUM(GREATEST(vested - "withdrawn", 0)) AS withdrawable
+      FROM evaluated GROUP BY direction, "token"
+    `);
+
+    const empty = (): AccountDirectionSummary => ({ count: 0, byToken: {} });
+    const summary = { incoming: empty(), outgoing: empty() };
+    for (const row of rows) {
+      const totalAmount = row.totalAmount.toFixed();
+      summary[row.direction].count += Number(row.count);
+      summary[row.direction].byToken[row.token] = {
+        totalAmount,
+        total: totalAmount,
+        withdrawn: row.withdrawn.toFixed(),
+        vested: row.vested.toFixed(),
+        withdrawable: row.withdrawable.toFixed(),
+      };
+    }
+    return summary;
   });
 }
 

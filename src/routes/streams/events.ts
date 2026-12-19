@@ -7,7 +7,12 @@ import { bigIntToStringNullable, sendError } from "../../lib/response.js";
 import { isStreamIdOutOfRange, parseStreamId } from "../../lib/stream-id.js";
 import { listIndexedEvents, listIndexedEventsWithCumulative, type DecimalField, type IndexedEventKind, type IndexedEventRecord } from "../../repositories/indexed-events.js";
 import { getStream } from "../../repositories/streams.js";
-import { ERROR_SCHEMA_ID, STREAM_EVENT_HISTORY_RESPONSE_SCHEMA_ID } from "../../schema.js";
+import {
+  ERROR_SCHEMA_ID,
+  RATE_LIMITED_RESPONSE_SCHEMA_ID,
+  SERVER_ERROR_RESPONSE_SCHEMA_ID,
+  STREAM_EVENT_HISTORY_RESPONSE_SCHEMA_ID,
+} from "../../schema.js";
 
 export function registerStreamEventsRoute(app: FastifyInstance): void {
   app.get(
@@ -36,8 +41,8 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
           properties: {
             kind: {
               type: "string",
-              enum: ["created", "withdrawn", "cancelled"],
-              description: "Filter events by kind (created, withdrawn, or cancelled).",
+              enum: ["created", "withdrawn", "cancelled", "topped_up", "recipient_transferred"],
+              description: "Filter events by kind.",
             },
             cumulative: {
               type: "boolean",
@@ -50,6 +55,8 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
           200: { $ref: STREAM_EVENT_HISTORY_RESPONSE_SCHEMA_ID },
           400: { $ref: ERROR_SCHEMA_ID },
           404: { $ref: ERROR_SCHEMA_ID },
+          429: { $ref: RATE_LIMITED_RESPONSE_SCHEMA_ID },
+          500: { $ref: SERVER_ERROR_RESPONSE_SCHEMA_ID },
         },
       },
     },
@@ -64,7 +71,13 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
         return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid stream id");
       }
 
-      const validKinds: readonly string[] = ["created", "withdrawn", "cancelled"];
+      const validKinds: readonly string[] = [
+        "created",
+        "withdrawn",
+        "cancelled",
+        "topped_up",
+        "recipient_transferred",
+      ];
       if (kind !== undefined && !validKinds.includes(kind)) {
         return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid event kind");
       }
@@ -96,6 +109,7 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
           txHash: event.txHash,
           sender: event.sender ?? null,
           recipient: event.recipient ?? null,
+          destination: event.destination ?? null,
           token: event.token ?? null,
           totalAmount: bigIntToStringNullable(event.totalAmount),
           amount: bigIntToStringNullable(event.amount),

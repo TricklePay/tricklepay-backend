@@ -27,19 +27,23 @@ jobs:
       matrix:
         node-version: [20, 22]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Nothing in this job may push, so no token is left in .git/config.
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
           node-version: ${{ matrix.node-version }}
-
-      - run: npm ci
+          # The canary deliberately starts cold rather than reusing the cache.
+          cache: ""
+          generate-prisma: true
 
       - name: List the updates being tested
         run: |
+          report="$RUNNER_TEMP/canary/updates-node-${{ matrix.node-version }}.json"
+          mkdir -p "$(dirname "$report")"
+          npm outdated --json > "$report" || true
           {
             echo "## Node ${{ matrix.node-version }}: packages moved by npm update"
             echo
@@ -47,6 +51,14 @@ jobs:
             npm outdated || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload moved packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: canary-updates-node-${{ matrix.node-version }}
+          path: ${{ runner.temp }}/canary/
+          if-no-files-found: ignore
+          retention-days: 7
 
       # Moves every dependency to the newest version its package.json range
       # allows, and reruns postinstall (prisma generate) against it.
@@ -63,10 +75,11 @@ jobs:
 
   # Turns a failure into an open issue, so it is seen even when nobody checks
   # the Actions tab. Repeated failures comment on the same issue instead of
-  # opening new ones; close the issue once the breakage is dealt with.
-  report-failure:
+  # opening new ones; a passing run closes it again. This is the only job in
+  # the workflow with write access.
+  report:
     needs: canary
-    if: failure()
+    if: needs.canary.result == 'failure' || needs.canary.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -76,15 +89,84 @@ jobs:
       TITLE: "Canary build failing with the latest dependency versions"
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Download moved packages
+        if: needs.canary.result == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          pattern: canary-updates-node-*
+          path: canary-updates
+          merge-multiple: true
+
       - name: Open or update the tracking issue
+        if: needs.canary.result == 'failure'
         run: |
+          moved=$(node --input-type=module <<'EOF'
+          import { existsSync, readdirSync, readFileSync } from "node:fs";
+
+          const dir = "canary-updates";
+          if (!existsSync(dir)) {
+            console.log("No moved packages were reported.");
+            process.exit(0);
+          }
+
+          const files = readdirSync(dir).filter((name) => name.endsWith(".json")).sort();
+          if (files.length === 0) {
+            console.log("No moved packages were reported.");
+            process.exit(0);
+          }
+
+          const lines = [];
+          for (const file of files) {
+            const node = file.match(/node-(\d+)/)?.[1] ?? file;
+            let report = {};
+            try {
+              report = JSON.parse(readFileSync(`${dir}/${file}`, "utf8"));
+            } catch {
+              report = {};
+            }
+            if (!report || typeof report !== "object") report = {};
+            const moved = Object.entries(report).filter(
+              ([, info]) => info && info.current && info.wanted && info.current !== info.wanted
+            );
+            lines.push(`**Node ${node}:**`);
+            if (moved.length === 0) {
+              lines.push("- No packages moved by `npm update`");
+            } else {
+              for (const [name, info] of moved) {
+                const latest = info.latest && info.latest !== info.wanted ? ` (latest ${info.latest})` : "";
+                lines.push(`- \`${name}\` ${info.current} -> ${info.wanted}${latest}`);
+              }
+            }
+          }
+          console.log(lines.join("\n"));
+          EOF
+          )
+
           body="The weekly canary build failed after \`npm update\`: ${RUN_URL}
+
+          Moved packages:
+          ${moved}
 
           The job summary lists the packages that moved, and the failing step is annotated. Check whether the breakage comes from one of them and pin or fix it before the matching Dependabot pull request lands."
 
+          comment="Still failing: ${RUN_URL}
+
+          Moved packages:
+          ${moved}"
+
           existing=$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number')
           if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body "Still failing: ${RUN_URL}"
+            gh issue comment "$existing" --body "$comment"
           else
             gh issue create --title "$TITLE" --body "$body"
+          fi
+
+      - name: Close the tracking issue
+        if: needs.canary.result == 'success'
+        run: |
+          existing=$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "Canary passed with the latest dependency versions: ${RUN_URL}. Closing this issue."
+            gh issue close "$existing"
           fi

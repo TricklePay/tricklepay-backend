@@ -147,19 +147,25 @@ decoder or the fixture.
 
 ### Updating the fixture
 
+A weekly workflow (`.github/workflows/contract-interface-drift.yml`) downloads `docs/interface.txt` from `TricklePay/tricklepay-contracts` `main` and compares it with this fixture, failing and opening an issue when entry points or events differ. See [`docs/contract-event-changes.md`](../../docs/contract-event-changes.md) for the full update guide.
+
 When the contract interface changes:
 
-1. Check out the `tricklepay-contracts` repository and locate the event
-   definitions (typically in `docs/interface.txt` or the contract source).
-2. Copy the event spec into this fixture, preserving the field names and types.
-3. Update the `Commit:` line with the actual commit hash from the contracts repo:
+1. Fetch `docs/interface.txt` and the latest commit SHA from `TricklePay/tricklepay-contracts`:
+   ```bash
+   COMMIT=$(gh api repos/TricklePay/tricklepay-contracts/commits/main --jq .sha)
+   {
+     echo "// Repository: https://github.com/TricklePay/tricklepay-contracts"
+     echo "// Source: docs/interface.txt"
+     echo "// Commit: $COMMIT"
+     echo ""
+     gh api repos/TricklePay/tricklepay-contracts/contents/docs/interface.txt -H "Accept: application/vnd.github.raw"
+   } > tests/fixtures/contract-interface.txt
    ```
-   // Commit: <actual-commit-hash>
-   ```
-4. Run the contract interface test to verify alignment:
+2. Run the contract interface test to verify alignment:
    ```bash
    npx vitest run tests/chain/contract-interface.test.ts
    ```
-5. If the contract added or removed fields, update `src/chain/events.ts` to
+3. If the contract added or removed methods or event fields, update `src/chain/events.ts` to
    handle the new shape and adjust the assertions in `contract-interface.test.ts`
    accordingly.

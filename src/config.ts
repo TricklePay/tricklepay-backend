@@ -37,6 +37,21 @@ function optional(name: string, fallback: string): string {
   return value && value.trim() !== "" ? value : fallback;
 }
 
+function corsOrigin(): string | undefined {
+  const value = process.env.CORS_ORIGIN?.trim();
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.origin === value && (url.protocol === "https:" || (local && url.protocol === "http:"))) {
+      return value;
+    }
+  } catch {
+    // Report the same actionable error for malformed URLs.
+  }
+  throw new Error("CORS_ORIGIN must be a single HTTPS origin (HTTP allowed for localhost)");
+}
+
 function integer(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw || raw.trim() === "") return fallback;
@@ -45,6 +60,16 @@ function integer(name: string, fallback: number): number {
     throw new Error(`Environment variable ${name} must be a non-negative integer`);
   }
   return parsed;
+}
+
+// Rate limits and their windows must be positive; zero would either reject
+// every request or reset the window continuously.
+function positiveIntegerSetting(name: string, fallback: number): number {
+  const value = integer(name, fallback);
+  if (value === 0) {
+    throw new Error(`${name} must be greater than zero`);
+  }
+  return value;
 }
 
 // Parses a boolean flag. Only explicit true/false spellings are accepted so a
@@ -248,6 +273,7 @@ export function defaultPublicBaseUrl(host: string, port: number): string {
 export interface Config {
   readonly port: number;
   readonly host: string;
+  readonly corsOrigin?: string;
   readonly publicBaseUrl: string;
   readonly databaseUrl: string;
   readonly network: string;
@@ -307,25 +333,34 @@ export function loadConfig(): Config {
   const databaseUrl = required("DATABASE_URL");
   validateDatabaseUrl(databaseUrl);
 
-  const rateLimitMax = integer("RATE_LIMIT_MAX", DEFAULT_RATE_LIMIT_MAX);
-  if (rateLimitMax === 0) {
-    throw new Error("RATE_LIMIT_MAX must be greater than zero");
-  }
-  const rateLimitWindowMs = integer("RATE_LIMIT_WINDOW_MS", DEFAULT_RATE_LIMIT_WINDOW_MS);
-  if (rateLimitWindowMs === 0) {
-    throw new Error("RATE_LIMIT_WINDOW_MS must be greater than zero");
-  }
+  const rateLimitMax = positiveIntegerSetting("RATE_LIMIT_MAX", DEFAULT_RATE_LIMIT_MAX);
+  const rateLimitWindowMs = positiveIntegerSetting(
+    "RATE_LIMIT_WINDOW_MS",
+    DEFAULT_RATE_LIMIT_WINDOW_MS,
+  );
   const readinessRetryAfterSeconds = integer(
     "READINESS_RETRY_AFTER_SECONDS",
     DEFAULT_READINESS_RETRY_AFTER_SECONDS,
   );
 
   const port = integer("PORT", 3000);
+  if (port < 1 || port > 65535) {
+    throw new Error("PORT must be between 1 and 65535");
+  }
+  const bodyLimit = integer("BODY_LIMIT", 1048576);
+  if (bodyLimit < 1) {
+    throw new Error("BODY_LIMIT must be at least 1");
+  }
+  const queryStringLimit = integer("QUERY_STRING_LIMIT", 2048);
+  if (queryStringLimit < 1) {
+    throw new Error("QUERY_STRING_LIMIT must be at least 1");
+  }
   const host = optional("HOST", "0.0.0.0");
 
   return {
     port,
     host,
+    corsOrigin: corsOrigin(),
     publicBaseUrl: optional("PUBLIC_BASE_URL", defaultPublicBaseUrl(host, port)),
     databaseUrl: required("DATABASE_URL"),
     network,
@@ -349,8 +384,8 @@ export function loadConfig(): Config {
       "STREAM_SUMMARY_CACHE_TTL_MS",
       DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS,
     ),
-    bodyLimit: integer("BODY_LIMIT", 1048576), // 1MB default
-    queryStringLimit: integer("QUERY_STRING_LIMIT", 2048), // 2KB default
+    bodyLimit,
+    queryStringLimit,
     connectionTimeoutMs: integer("CONNECTION_TIMEOUT_MS", DEFAULT_CONNECTION_TIMEOUT_MS),
     keepAliveTimeoutMs: integer("KEEP_ALIVE_TIMEOUT_MS", DEFAULT_KEEP_ALIVE_TIMEOUT_MS),
     requestTimeoutMs: integer("REQUEST_TIMEOUT_MS", DEFAULT_REQUEST_TIMEOUT_MS),
@@ -362,12 +397,27 @@ export function loadConfig(): Config {
     trustedProxies: parseTrustedProxies(process.env.TRUSTED_PROXIES),
     rateLimitMax,
     rateLimitWindowMs,
-    rateLimitDetailMax: integer("RATE_LIMIT_DETAIL_MAX", DEFAULT_RATE_LIMIT_DETAIL_MAX),
-    rateLimitDetailWindowMs: integer("RATE_LIMIT_DETAIL_WINDOW_MS", DEFAULT_RATE_LIMIT_DETAIL_WINDOW_MS),
-    rateLimitListMax: integer("RATE_LIMIT_LIST_MAX", DEFAULT_RATE_LIMIT_LIST_MAX),
-    rateLimitListWindowMs: integer("RATE_LIMIT_LIST_WINDOW_MS", DEFAULT_RATE_LIMIT_LIST_WINDOW_MS),
-    rateLimitSummaryMax: integer("RATE_LIMIT_SUMMARY_MAX", DEFAULT_RATE_LIMIT_SUMMARY_MAX),
-    rateLimitSummaryWindowMs: integer("RATE_LIMIT_SUMMARY_WINDOW_MS", DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS),
+    rateLimitDetailMax: positiveIntegerSetting(
+      "RATE_LIMIT_DETAIL_MAX",
+      DEFAULT_RATE_LIMIT_DETAIL_MAX,
+    ),
+    rateLimitDetailWindowMs: positiveIntegerSetting(
+      "RATE_LIMIT_DETAIL_WINDOW_MS",
+      DEFAULT_RATE_LIMIT_DETAIL_WINDOW_MS,
+    ),
+    rateLimitListMax: positiveIntegerSetting("RATE_LIMIT_LIST_MAX", DEFAULT_RATE_LIMIT_LIST_MAX),
+    rateLimitListWindowMs: positiveIntegerSetting(
+      "RATE_LIMIT_LIST_WINDOW_MS",
+      DEFAULT_RATE_LIMIT_LIST_WINDOW_MS,
+    ),
+    rateLimitSummaryMax: positiveIntegerSetting(
+      "RATE_LIMIT_SUMMARY_MAX",
+      DEFAULT_RATE_LIMIT_SUMMARY_MAX,
+    ),
+    rateLimitSummaryWindowMs: positiveIntegerSetting(
+      "RATE_LIMIT_SUMMARY_WINDOW_MS",
+      DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS,
+    ),
     // Staleness threshold for the /ready endpoint. 0 = disabled.
     readyMaxStalenessMs: integer("READY_MAX_STALENESS_MS", DEFAULT_READY_MAX_STALENESS_MS),
     // Addresses that bypass the rate limiter entirely (#allowlist).
@@ -440,6 +490,7 @@ export function describeConfig(config: Config): LoggedConfig {
     keepAliveTimeoutMs: config.keepAliveTimeoutMs,
     requestTimeoutMs: config.requestTimeoutMs,
     host: config.host,
+    corsOrigin: config.corsOrigin,
     publicBaseUrl: config.publicBaseUrl,
     // The only field carrying a secret.
     databaseUrl: redactDatabaseUrl(config.databaseUrl),

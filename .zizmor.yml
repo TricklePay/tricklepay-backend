@@ -1,0 +1,12 @@
+# zizmor configuration file
+# Reference: https://docs.zizmor.sh/configuration/
+#
+# Every remote GitHub Actions reference must be pinned to a full commit SHA
+# with its release tag in a comment. The explicit policy below keeps
+# hash-pinning enforced even if zizmor's defaults change; the pin check in
+# workflow-security.yml fails the build when an unpinned reference is added.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "*": hash-pin

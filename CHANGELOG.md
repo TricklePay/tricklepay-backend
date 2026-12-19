@@ -9,11 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - API root endpoint listings now derive from registered routes, failed-event replay rotates past repeatedly unreplayable rows, and replay failure-count semantics are documented.
+- Stream update SSE events now derive views from the event's stream row instead of querying per viewer, and heartbeat failures or destroyed sockets close and release the connection (#846, #845).
 - Documentation links now point to the `TricklePay/docs` repository.
 - `totalAmount` is the canonical amount total in account summaries, `/streams/summary`, and `/tokens`. The `total` amount field in account summaries and `/tokens` is deprecated; it remains through at least one minor release and is planned for removal in v2. Clients should switch to `totalAmount`.
 
 ### Added
 - Initial entry capturing the current public API and operational baseline.
+- CI builds and health-checks the container image for `linux/arm64` under QEMU on lockfile/Dockerfile changes and weekly, sharing the amd64 BuildKit cache (#872).
+- Architecture overview in `docs/architecture.md` covering the poller, database tables, event bus, and API routes, with design documents marked Implemented or Proposed in the docs index (#861, #866).
+- Tests covering every per-route-group and global `RATE_LIMIT_*` configuration variable for defaults, valid values, and invalid input (#858).
 - `GET /tokens` endpoint: returns each distinct token contract address with its stream count and total amount (#481).
 - `GET /accounts/:address/summary` endpoint: returns incoming and outgoing stream counts and total amounts for a Stellar address (#522).
 - `GET /streams/:id/schedule` endpoint: returns computed vesting schedule points for a stream (#547).
@@ -43,3 +47,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CORS handling: `CORS_ORIGIN` now accepts a comma-separated list of allowed origins. Previously only a single origin was supported (#545).
 - Rate limit exemptions: addresses in `RATE_LIMIT_ALLOWLIST` bypass the rate limiter entirely, not just receive higher limits (#584).
 - Error responses: 5xx errors now return a generic `"internal server error"` message instead of exposing internal error details. The full error remains in the server log with the `requestId` for correlation (#74, #215).
+
+### Fixed
+- Server shutdown now ends every open `GET /streams/:id/updates` SSE connection through a `preClose` hook, so `app.close()` resolves promptly with viewers connected instead of waiting for the five-minute idle timeout (#880).

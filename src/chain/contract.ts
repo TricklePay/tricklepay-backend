@@ -9,6 +9,15 @@ import {
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
 
+import {
+  InvalidEventError,
+  requireBigInt,
+  requireBoolean,
+  requireBytes,
+  requireString,
+  validateAmount,
+} from "./events.js";
+
 // Authoritative stream state read directly from the contract. The fields mirror
 // the contract's `Stream` struct.
 export interface OnChainStream {
@@ -21,6 +30,8 @@ export interface OnChainStream {
   endTime: bigint;
   cliffTime: bigint;
   cancelled: boolean;
+  chainCreatedAt?: bigint | null;
+  reference?: Uint8Array | null;
 }
 
 // Reads a stream's full state by simulating a `get_stream` call. Simulation is
@@ -48,16 +59,32 @@ export async function fetchStream(
     return null;
   }
 
-  const s = scValToNative(sim.result.retval) as Record<string, bigint | string | boolean>;
-  return {
-    sender: s.sender as string,
-    recipient: s.recipient as string,
-    token: s.token as string,
-    totalAmount: s.total_amount as bigint,
-    withdrawn: s.withdrawn as bigint,
-    startTime: s.start_time as bigint,
-    endTime: s.end_time as bigint,
-    cliffTime: s.cliff_time as bigint,
-    cancelled: s.cancelled as boolean,
+  const raw = scValToNative(sim.result.retval);
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new InvalidEventError("get_stream result is missing or invalid");
+  }
+  const s = raw as Record<string, unknown>;
+  const totalAmount = requireBigInt(s, "total_amount");
+  const withdrawn = requireBigInt(s, "withdrawn");
+  validateAmount(totalAmount, "total_amount");
+  validateAmount(withdrawn, "withdrawn");
+
+  const stream: OnChainStream = {
+    sender: requireString(s, "sender"),
+    recipient: requireString(s, "recipient"),
+    token: requireString(s, "token"),
+    totalAmount,
+    withdrawn,
+    startTime: requireBigInt(s, "start_time"),
+    endTime: requireBigInt(s, "end_time"),
+    cliffTime: requireBigInt(s, "cliff_time"),
+    cancelled: requireBoolean(s, "cancelled"),
   };
+  if (s.created_at !== undefined) {
+    stream.chainCreatedAt = requireBigInt(s, "created_at");
+  }
+  if (s.reference !== undefined) {
+    stream.reference = requireBytes(s, "reference");
+  }
+  return stream;
 }

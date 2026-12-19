@@ -53,3 +53,12 @@ stays green, catches that gap before either side finds out the hard way.
 - Raising production's version: update the `node:22-alpine` tag in the
   `Dockerfile` (both stages) and the upper bound of the CI matrix together,
   so the version that ships is also the one CI exercises.
+
+## Automated check
+
+`scripts/check-node-versions.mjs` reads these four files and fails when they no
+longer agree. In particular, the Dockerfile image major must satisfy
+`engines.node` and appear in the CI matrix, and every failure message names the
+file to update. The check runs on pull requests and pushes that change the
+Dockerfile, `.nvmrc`, `package.json`, the CI workflow, or the script itself
+(`.github/workflows/node-versions.yml`).

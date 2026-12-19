@@ -38,6 +38,8 @@ import { createRateLimiterHook } from "./rate-limiter.js";
 
 import { errorCodeForStatus } from "./error-redaction.js";
 
+import { ifNoneMatchMatches } from "./lib/etag.js";
+
 import { requestSignalStorage } from "./lib/request-context.js";
 
 import { registerErrorHandlers } from "./error-handlers.js";
@@ -144,7 +146,9 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
   // footgun. The parser itself must never throw: it runs during routing, where
   // an exception bypasses Fastify's error handler and crashes the process.
   app.addHook("onRequest", async (request, reply) => {
-    const rawQuery = request.raw.url?.split("?")[1] ?? "";
+    const rawUrl = request.raw.url ?? "";
+    const queryStart = rawUrl.indexOf("?");
+    const rawQuery = queryStart === -1 ? "" : rawUrl.slice(queryStart + 1);
 
     if (config?.queryStringLimit && rawQuery.length > config.queryStringLimit) {
       void reply.status(400).send({
@@ -242,7 +246,9 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
   }
 
   // Add X-Indexer-Lag-Ledgers header to read responses.
-  registerIndexerLagHook(app);
+  registerIndexerLagHook(app, {
+    stalenessThresholdMs: config?.readyMaxStalenessMs ?? DEFAULT_READY_MAX_STALENESS_MS,
+  });
 
   // Record every response against the Prometheus counters and histograms.
   await registerMetricsPlugin(app);
@@ -251,26 +257,32 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
   // every error response.
   registerErrorHandlers(app);
 
-  const configuredCorsOrigin = process.env.CORS_ORIGIN?.trim();
-  const corsOrigin =
-    configuredCorsOrigin === undefined
+  let configuredCorsOrigin = config?.corsOrigin;
+  let corsDisabled = false;
+  if (
+    (config === undefined || !Object.prototype.hasOwnProperty.call(config, "corsOrigin")) &&
+    Object.prototype.hasOwnProperty.call(process.env, "CORS_ORIGIN")
+  ) {
+    const rawCorsOrigin = process.env.CORS_ORIGIN ?? "";
+    if (rawCorsOrigin.trim() === "") {
+      corsDisabled = true;
+    } else {
+      configuredCorsOrigin = rawCorsOrigin.trim();
+    }
+  }
+  const corsOrigin = corsDisabled
+    ? false
+    : configuredCorsOrigin === undefined
       ? true
-      : configuredCorsOrigin === ""
-        ? false
-        : (origin: string | undefined, cb: (err: Error | null, allow: boolean) => void) => {
-            if (!origin || origin === configuredCorsOrigin) {
-              cb(null, true);
-            } else {
-              cb(null, false);
-            }
-          };
+      : (origin: string | undefined, cb: (err: Error | null, allow: boolean) => void) => {
+          cb(null, !origin || origin === configuredCorsOrigin);
+        };
 
   // The web client fetches this API from the browser, so it is always a
   // cross-origin caller once the two run on separate ports or hosts. The data
   // served here is public and read-only, so any origin is reflected by
-  // default; set CORS_ORIGIN to pin deployments to a known frontend. A blank
-  // value disables browser access altogether, rather than passing an empty
-  // origin string through to the CORS plugin. Not awaited because Fastify
+  // default; set CORS_ORIGIN to pin deployments to a known frontend. Blank
+  // values are treated as unset by loadConfig. Not awaited because Fastify
   // defers plugin loading until ready/listen, which keeps this builder
   // synchronous for its callers.
   void app.register(cors, {
@@ -282,7 +294,39 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
       "X-Request-Id",
       "Link",
       "X-Indexer-Lag-Ledgers",
+      "X-Data-Stale",
     ],
+  });
+
+  // Responses vary by Accept-Encoding whenever compression may apply, and a
+  // matching If-None-Match validator short-circuits to 304 before the body is
+  // compressed. Doing this before the compress onSend hook keeps the ETag and
+  // conditional semantics identical across gzip, brotli and identity.
+  app.addHook("onSend", async (request, reply, payload) => {
+    const varyHeader = reply.getHeader("vary");
+    const varyValues = (Array.isArray(varyHeader) ? varyHeader : String(varyHeader ?? "").split(","))
+      .map((value) => String(value).trim())
+      .filter(Boolean);
+    if (!varyValues.some((value) => value.toLowerCase() === "accept-encoding")) {
+      varyValues.push("Accept-Encoding");
+    }
+    reply.header("Vary", varyValues.join(", "));
+
+    if (
+      (request.method === "GET" || request.method === "HEAD") &&
+      reply.statusCode === 200
+    ) {
+      const etag = reply.getHeader("etag");
+      if (
+        typeof etag === "string" &&
+        ifNoneMatchMatches(request.headers["if-none-match"], etag)
+      ) {
+        reply.code(304);
+        reply.removeHeader("content-length");
+        return "";
+      }
+    }
+    return payload;
   });
 
   // Compress responses at or above the configured threshold when the client

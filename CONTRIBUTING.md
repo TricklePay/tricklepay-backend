@@ -35,7 +35,8 @@ For overarching architecture, security models, and cross-repository contribution
 3. **Install Dependencies and Generate Prisma Client:**
 
    ```bash
-   npm install
+   npm ci --ignore-scripts
+   npx prisma generate
    ```
 
 4. **Start Development Stack:**
@@ -79,13 +80,19 @@ For quick local verification before opening a pull request, run the checks scrip
 ./scripts/check.sh
 ```
 
-This runs `npm run typecheck`, `npm test`, and `npm run build` in order, failing immediately on the first error.
+This runs `npm run typecheck`, `npm test`, `npm run build`, and `npm run depcheck` in order, failing immediately on the first error.
+
+To also run the integration test suite:
+
+```bash
+./scripts/check.sh --integration
+```
 
 ### Detailed Check Specifications
 
 #### 1. TypeScript Type Checking (`npm run typecheck`)
 - **What it does**: Runs `tsc --noEmit` on the application source tree (`src/`) and `tsc -p tsconfig.test.json` on the test suite (`tests/`).
-- **Prerequisites**: `npm ci` (or `npm install`) to ensure `node_modules` and the generated Prisma client (`node_modules/@prisma/client`) exist.
+- **Prerequisites**: `npm ci --ignore-scripts` followed by `npx prisma generate`, so `node_modules` and the generated Prisma client (`node_modules/@prisma/client`) exist.
 - **CI**: Executed on every pull request and push to `main` across Node.js 20 and Node.js 22.
 
 #### 2. Unit Tests (`npm test`)
@@ -130,6 +137,10 @@ This runs `npm run typecheck`, `npm test`, and `npm run build` in order, failing
 - **Unit Testing**: Add comprehensive unit tests under `tests/` covering domain logic, error conditions, and edge cases.
 - **Error Handling**: Use structured `ApiErrorCode` and sanitize sensitive error information.
 
+### Dependency License Policy
+
+`scripts/check-licenses.mjs` reads `package-lock.json`, walks every production dependency, and fails when a license is denied or not on the allow list in `.license-policy.json`. The report is uploaded as an artifact from the `licenses` job in CI. Run it locally with `npm run check:licenses`; update `.license-policy.json` only with a reviewed reason when a new permissive license is needed.
+
 ### Dependency Audit Policy
 
 The `Dependency Audit` workflow (`.github/workflows/audit.yml`) runs `npm audit` in two modes:
@@ -141,9 +152,19 @@ The `Dependency Audit` workflow (`.github/workflows/audit.yml`) runs `npm audit`
 
 Every workflow declares `permissions: contents: read` at the top level. A job that needs more (for example, writing a commit status) must request exactly that in its own `permissions` block.
 
+### Documentation-only pull requests
+
+The heavy workflows (`CI`, `Container image` and `CodeQL`) are skipped when a pull request changes only Markdown files (`**/*.md`), files under `docs/`, or issue templates under `.github/ISSUE_TEMPLATE/`. This is controlled with `paths-ignore` on the `push` and `pull_request` triggers so documentation edits do not consume runner time.
+
+A skipped workflow does not report its status checks, which would leave required checks pending. To keep docs-only pull requests mergeable, `.github/workflows/docs-only.yml` runs on every pull request through `pull_request_target` (without checking out pull request code), detects when every changed file is documentation or an issue template, and reports the skipped heavy checks as successful. The list of check names in that workflow duplicates the job names in `ci.yml`, `container.yml` and `codeql.yml`; update it whenever those jobs are renamed or added.
+
 ---
 
 ## Code Conventions
+
+### Contract Event Changes
+
+When the stream contract adds or changes an event, follow the guide in [docs/contract-event-changes.md](docs/contract-event-changes.md). It lists the decoder, apply, schema, fixture and documentation steps, explains why unknown events are skipped silently, and shows the tests to run.
 
 ### Import Ordering
 
@@ -289,3 +310,12 @@ For broader guidelines on contract interaction, network configurations, and secu
 ## Code of Conduct
 
 Please note that this project adheres to a [Code of Conduct](CODE_OF_CONDUCT.md). By participating in this project, you agree to abide by its terms.
+
+### Prisma Schema Validation & Formatting
+
+CI runs `npx prisma validate` and `npx prisma format --check` on the Prisma schema. Before opening or updating a pull request that touches `prisma/schema.prisma`, verify your schema is valid and formatted:
+
+```bash
+npx prisma validate
+npx prisma format
+npx prisma format --check

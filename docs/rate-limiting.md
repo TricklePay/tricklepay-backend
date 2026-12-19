@@ -15,7 +15,33 @@ Requests are classified into four groups based on their path:
 | **detail** | Single resource reads (cheap) | `GET /v1/streams/:id`, `GET /v1/streams/:id/events`, `GET /v1/streams/:id/schedule` |
 | **list** | Paginated list endpoints (moderate) | `GET /v1/streams`, `GET /v1/tokens` |
 | **summary** | Aggregation and summary endpoints (expensive) | `GET /v1/streams/summary`, `GET /v1/accounts/:address/summary` |
-| **default** | All other endpoints | `GET /v1/`, `GET /v1/status` |
+| **default** | All other endpoints | `GET /v1/`, `GET /v1/status`, `GET /v1/streams/:id/updates`, `POST /admin/replay` |
+
+### What counts toward each group
+
+The request path is matched once, before the route handler runs, and the
+request is charged to exactly **one** group. The query string is ignored.
+The rules match [`classifyRoute`](../src/rate-limiter.ts):
+
+| Group | Paths that use this bucket |
+|-------|----------------------------|
+| **summary** | Any path containing `/summary` — for example `/streams/summary`, `/v1/streams/summary`, `/accounts/:address/summary`, and `/v1/accounts/:address/summary`. This check runs first, so a summary path always uses this bucket. |
+| **list** | Exactly `/streams`, `/v1/streams`, `/tokens`, or `/v1/tokens`. |
+| **detail** | `/(v1/)streams/<digits>`, optionally followed by `/events` or `/schedule`. The id must be a decimal number. |
+| **default** | Every other path, including `/streams/:id/updates` (SSE), `/status`, `/admin/replay`, and the index route. |
+
+Two consequences worth noting:
+
+- **SSE subscriptions use the default bucket.** `GET /streams/:id/updates`
+  does not match the detail pattern, so opening many concurrent event streams
+  consumes the default group's budget.
+- **Every request that reaches a handler consumes a slot in its group.** The
+  counter is incremented before the handler runs, so a later `400` or `404`
+  still counts. Once a group is exhausted, further requests in that window are
+  rejected with `429` and do not increment the counter again.
+
+The health, readiness, and metrics paths listed under
+[Exempt Endpoints](#exempt-endpoints) never consume any bucket.
 
 ## Default Limits
 
@@ -37,6 +63,9 @@ The following endpoints are **never rate limited** to ensure liveness and observ
 - `GET /metrics`, `GET /v1/metrics` — Prometheus metrics
 
 ## Configuration
+
+All maximum and window values must be positive integers; a zero, negative, or
+non-numeric value fails startup with an error naming the variable.
 
 ### Setting Custom Limits
 
@@ -91,6 +120,28 @@ When a rate limit is exceeded, the API returns:
 ```
 
 The `group` field identifies which rate limit bucket was exceeded, helping clients understand which endpoint category to throttle.
+
+### Retry-After behaviour per group
+
+`Retry-After` is derived from the **exceeded group's own fixed window**, not
+from a global timer. It is the number of seconds remaining until that bucket
+resets, rounded up and never below `1`. The header is exposed to browsers via
+CORS, and the body's `group` field always names the same bucket.
+
+| Group | Body `group` | Window that governs `Retry-After` |
+|-------|--------------|-----------------------------------|
+| **detail** | `detail` | `RATE_LIMIT_DETAIL_WINDOW_MS` |
+| **list** | `list` | `RATE_LIMIT_LIST_WINDOW_MS` |
+| **summary** | `summary` | `RATE_LIMIT_SUMMARY_WINDOW_MS` |
+| **default** | `default` | `RATE_LIMIT_WINDOW_MS` |
+
+Because each group has an independent window, a `429` on `summary` does not
+imply that `detail` or `list` are also exhausted. Clients should back off only
+for the group named in the response and retry after the advertised delay.
+
+Example: with a 60-second summary window, exhausting the limit at `t=0` and
+retrying at `t=12.1` seconds returns `Retry-After: 48`; `t=59.5` returns
+`Retry-After: 1`; at `t=60` the window has reset and the request succeeds.
 
 ## Fixed Window Algorithm
 

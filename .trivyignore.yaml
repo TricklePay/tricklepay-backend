@@ -1,0 +1,22 @@
+# Accepted misconfiguration findings from the config-scan job in
+# .github/workflows/container.yml. Image vulnerabilities use .trivyignore.
+#
+# Every entry must:
+#   - name the rule ID (for example DS-0002) and the affected paths;
+#   - include a statement explaining why the finding is accepted or cannot be
+#     fixed yet, with a link to the rule or upstream issue;
+#   - carry an expiry date (expired_at: YYYY-MM-DD), at most 90 days out,
+#     after which Trivy reports the finding again and it must be re-reviewed.
+#
+# Example:
+#   misconfigurations:
+#     - id: DS-0002
+#       paths:
+#         - Dockerfile
+#       statement: >-
+#         The build stage runs as root only to install dependencies; the
+#         runtime stage switches to USER node. https://avd.aquasec.com/misconfig/ds-0002
+#       expired_at: 2027-03-17
+#
+# Currently there are no accepted findings.
+misconfigurations: []

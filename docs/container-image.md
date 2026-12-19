@@ -31,6 +31,13 @@ Database migrations should be executed before starting or rolling out the API se
   ```
 - **Kubernetes / ECS**: Run the migration image (`target: migrate`) as an init container or pre-deployment task before the API pods or tasks start.
 
+## Dockerfile Linting with Hadolint
+
+The repository enforces Dockerfile best practices and security rules using [`hadolint`](https://github.com/hadolint/hadolint) in CI via `.github/workflows/container.yml`.
+
+- **Failure threshold**: The failure threshold is configured to `warning` in `.hadolint.yaml`. Any violation at severity `warning` or `error` fails the CI check.
+- **Rules configuration**: Configuration is stored in `.hadolint.yaml`. Rules that do not apply to our Alpine-based Node container (such as Debian-specific `DL3008` for `apt-get` and `DL3018` for `apk add` version pinning) are explicitly documented and ignored.
+
 ## Base image tag policy
 
 All stages use `node:22-alpine`: a floating tag that tracks the newest Node 22
@@ -58,7 +65,8 @@ release on the current Alpine base.
 ## CI checks
 
 [`.github/workflows/container.yml`](../.github/workflows/container.yml) runs on
-every pull request and on pushes to `main`. It never pushes an image.
+every pull request and on pushes to `main` (documentation-only changes are
+ignored). It never pushes an image.
 
 - **Build and health check.** Builds the dedicated migration image (`target: migrate`),
   applies migrations against a PostgreSQL service container, builds the runtime API
@@ -67,7 +75,35 @@ every pull request and on pushes to `main`. It never pushes an image.
   runs out of time, the job fails and prints `docker inspect` state and the
   container logs. Startup verifies the public testnet Soroban RPC, so the job
   needs outbound network access to `soroban-testnet.stellar.org`.
+- **arm64 build and health check.**
+  [`.github/workflows/container-arm64.yml`](../.github/workflows/container-arm64.yml)
+  builds both images for `linux/arm64` under QEMU, applies migrations, and waits
+  for the runtime image's `HEALTHCHECK` and `/health` response. It runs on pull
+  requests that touch `Dockerfile` or `package-lock.json`, and weekly on a
+  schedule, sharing the default GitHub Actions BuildKit cache scope with the
+  amd64 jobs.
 - **Vulnerability scan.** See below.
+- **Configuration scan.** See below.
+
+## Configuration scan
+
+The `config-scan` job runs
+[Trivy](https://trivy.dev) configuration checks (`trivy config`) on the
+`Dockerfile`, `docker-compose.yml` and `.github/workflows/` using the same
+`TRIVY_IMAGE` pin as the vulnerability scan. Each target is scanned separately
+because `trivy config` accepts one target per invocation.
+
+- **Code scanning.** Each scan writes a SARIF report and uploads it to GitHub
+  code scanning under its own category (`trivy-config-dockerfile`,
+  `trivy-config-docker-compose`, `trivy-config-workflows`), so findings appear
+  in **Security → Code scanning alerts**. The scan does not fail the job on
+  findings; triage or dismiss them in code scanning.
+- **Ignore list.** [`.trivyignore.yaml`](../.trivyignore.yaml) lists accepted
+  misconfiguration findings. Every entry needs the rule ID, affected path(s),
+  a `statement` with the reason and a link, and an `expired_at` date at most
+  90 days out. After the expiry Trivy reports the finding again and it must be
+  re-reviewed. Image vulnerabilities use [`.trivyignore`](../.trivyignore)
+  instead.
 
 ## Vulnerability scan
 
@@ -134,3 +170,60 @@ two SBOMs. Deploy by digest rather than by tag, because tags can move:
 ```text
 ghcr.io/tricklepay/tricklepay-backend@sha256:<digest from the release notes>
 ```
+
+
+# Container Image Verification
+
+TricklePay container images are published to GitHub Container Registry (GHCR).
+
+Release images are signed using Sigstore Cosign keyless signing and include
+GitHub build provenance attestations.
+
+## Image
+
+```bash
+docker pull ghcr.io/TricklePay/tricklepay-backend:<tag>
+```
+
+## Verify image signature
+
+Install Cosign:
+
+https://docs.sigstore.dev/cosign/system_config/installation/
+
+Verify the image signature using the release workflow identity:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp='https://github.com/TricklePay/tricklepay-backend/.github/workflows/.*@refs/tags/.*' \
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+  ghcr.io/TricklePay/tricklepay-backend:<tag>
+```
+
+## Verify build provenance
+
+Install GitHub CLI:
+
+https://cli.github.com/
+
+Verify the image's build provenance:
+
+```bash
+gh attestation verify \
+  oci://ghcr.io/TricklePay/tricklepay-backend:<tag> \
+  --owner TricklePay
+```
+
+## Verify by digest
+
+For stronger reproducibility, verify an immutable image digest instead of a mutable tag.
+
+```bash
+cosign verify \
+  --certificate-identity-regexp='https://github.com/TricklePay/tricklepay-backend/.github/workflows/.*@refs/tags/.*' \
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+  ghcr.io/TricklePay/tricklepay-backend@sha256:<digest>
+```
+
+Consumers should verify signatures and provenance before deploying
+release images in production.

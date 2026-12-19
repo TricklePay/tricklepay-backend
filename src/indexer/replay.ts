@@ -40,6 +40,7 @@ export interface ReplayFailedEventsOptions {
 export interface ReplayFailedEventsSummary {
   attempted: number;
   succeeded: number;
+  skipped: number;
   failed: number;
   dryRun: boolean;
 }
@@ -91,9 +92,12 @@ export async function replayFailedEvents(
   const dryRun = options.dryRun ?? false;
   const maxPages = options.maxPages ?? 20;
 
-  const rows = await listFailedEvents({ limit, afterLedger: options.afterLedger });
+  const rows = [...await listFailedEvents({ limit, afterLedger: options.afterLedger })].sort(
+    (a, b) => (a.eventId < b.eventId ? -1 : a.eventId > b.eventId ? 1 : 0),
+  );
   let attempted = 0;
   let succeeded = 0;
+  let skipped = 0;
   let failed = 0;
 
   for (const row of rows) {
@@ -138,6 +142,10 @@ export async function replayFailedEvents(
             await clearFailedEvent({ eventId: event.id }, tx);
             return "success";
           }
+          if (result === "stale") {
+            await clearFailedEvent({ eventId: event.id }, tx);
+            return "skipped";
+          }
           return "missing";
         });
 
@@ -149,6 +157,14 @@ export async function replayFailedEvents(
           } else {
             logger.info({ eventId: event.id, streamId: event.streamId.toString(), ledger: event.ledger }, "dry-run: would replay failed event");
           }
+        }
+      } else if (applyResult === "skipped") {
+        skipped += 1;
+        if (!options.silent) {
+          logger.info(
+            { eventId: event.id, streamId: event.streamId.toString(), ledger: event.ledger },
+            "skipped stale failed event",
+          );
         }
       } else {
         const message = `could not replay failed event ${event.id}: no stream state to apply`;
@@ -190,12 +206,12 @@ export async function replayFailedEvents(
 
   if (!dryRun) await refreshFailedEventBacklog();
 
-  return { attempted, succeeded, failed, dryRun };
+  return { attempted, succeeded, skipped, failed, dryRun };
 }
 
 export interface ReplayOneFailedEventResult {
   eventId: string;
-  outcome: "succeeded" | "failed" | "not-found-in-db" | "not-found-on-chain";
+  outcome: "succeeded" | "skipped" | "failed" | "not-found-in-db" | "not-found-on-chain";
   dryRun: boolean;
 }
 
@@ -244,6 +260,10 @@ export async function replayOneFailedEvent(
           await clearFailedEvent({ eventId: event.id }, tx);
           return "success";
         }
+        if (result === "stale") {
+          await clearFailedEvent({ eventId: event.id }, tx);
+          return "skipped";
+        }
         return "missing";
       });
 
@@ -257,6 +277,14 @@ export async function replayOneFailedEvent(
         logger.info({ eventId: event.id, streamId: event.streamId.toString(), ledger: event.ledger }, "dry-run: would replay failed event");
       }
       return { eventId, outcome: "succeeded", dryRun };
+    }
+
+    if (applyResult === "skipped") {
+      if (!options.silent) {
+        logger.info({ eventId: event.id, streamId: event.streamId.toString(), ledger: event.ledger }, "skipped stale failed event");
+      }
+      await refreshFailedEventBacklog();
+      return { eventId, outcome: "skipped", dryRun };
     }
 
     const message = `could not replay failed event ${event.id}: no stream state to apply`;
@@ -392,13 +420,14 @@ export async function main(): Promise<void> {
         JSON.stringify({
           attempted: result.attempted,
           succeeded: result.succeeded,
+          skipped: result.skipped,
           failed: result.failed,
           dryRun: result.dryRun,
         }) + "\n",
       );
     } else {
       process.stdout.write(
-        `replay finished: attempted=${result.attempted} succeeded=${result.succeeded} failed=${result.failed} dryRun=${result.dryRun}\n`,
+        `replay finished: attempted=${result.attempted} succeeded=${result.succeeded} skipped=${result.skipped} failed=${result.failed} dryRun=${result.dryRun}\n`,
       );
     }
   }

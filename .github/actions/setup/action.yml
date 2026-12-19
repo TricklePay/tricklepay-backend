@@ -1,0 +1,47 @@
+name: Setup Node and install dependencies
+description: >-
+  Set up Node.js, install the locked dependencies without running lifecycle
+  scripts, and generate the Prisma client.
+
+inputs:
+  node-version:
+    description: Node.js version to install.
+    required: false
+    default: "22"
+  cache:
+    description: Package manager cache for actions/setup-node (empty disables caching).
+    required: false
+    default: npm
+  cache-dependency-path:
+    description: Lockfile used for the actions/setup-node cache key.
+    required: false
+    default: ""
+  generate-prisma:
+    description: Run `prisma generate` after installing.
+    required: false
+    default: "true"
+  working-directory:
+    description: Directory to install dependencies in.
+    required: false
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: npm ci --ignore-scripts
+
+    - name: Generate Prisma client
+      if: inputs.generate-prisma == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: npx prisma generate

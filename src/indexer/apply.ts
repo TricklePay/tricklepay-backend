@@ -8,6 +8,8 @@ import type { StreamEvent } from "../chain/events.js";
 
 import {
   applyCancellation,
+  applyRecipientTransfer,
+  applyTopUp,
   applyWithdrawal,
   insertStream,
   upsertStream,
@@ -17,8 +19,9 @@ import {
 // What applying an event did to the stored mirror. `reconciled` means the
 // event's own data could not be used and full contract state was read instead;
 // `missing` means the stream is neither stored nor on chain, so there was
-// nothing to write.
-export type ApplyOutcome = "applied" | "duplicate" | "reconciled" | "missing";
+// nothing to write; `stale` means the stream mirror already includes a newer
+// event.
+export type ApplyOutcome = "applied" | "duplicate" | "reconciled" | "missing" | "stale";
 
 type EventHandler<E extends StreamEvent = StreamEvent> = (
   server: rpc.Server,
@@ -31,11 +34,15 @@ type EventHandler<E extends StreamEvent = StreamEvent> = (
 type CreatedEvent = Extract<StreamEvent, { kind: "created" }>;
 type WithdrawnEvent = Extract<StreamEvent, { kind: "withdrawn" }>;
 type CancelledEvent = Extract<StreamEvent, { kind: "cancelled" }>;
+type ToppedUpEvent = Extract<StreamEvent, { kind: "topped_up" }>;
+type RecipientTransferredEvent = Extract<StreamEvent, { kind: "recipient_transferred" }>;
 
 const eventHandlers: {
   created: EventHandler<CreatedEvent>;
   withdrawn: EventHandler<WithdrawnEvent>;
   cancelled: EventHandler<CancelledEvent>;
+  topped_up: EventHandler<ToppedUpEvent>;
+  recipient_transferred: EventHandler<RecipientTransferredEvent>;
 } = {
   created: async (_server, _contractId, _networkPassphrase, event, tx) =>
     insertStream({
@@ -49,6 +56,8 @@ const eventHandlers: {
       cliffTime: event.cliffTime,
       ledger: event.ledger,
       eventId: event.id,
+      ...(event.chainCreatedAt !== null ? { chainCreatedAt: event.chainCreatedAt } : {}),
+      ...(event.reference !== null ? { reference: event.reference } : {}),
     }, tx),
 
   withdrawn: async (server, contractId, networkPassphrase, event, tx) =>
@@ -68,6 +77,30 @@ const eventHandlers: {
         streamId: event.streamId,
         recipientAmount: event.recipientAmount,
         cancelledAt: event.closedAt,
+        ledger: event.ledger,
+        eventId: event.id,
+      }, tx),
+      server, contractId, networkPassphrase, event, tx,
+    ),
+
+  topped_up: async (server, contractId, networkPassphrase, event, tx) =>
+    orReconcile(
+      await applyTopUp({
+        streamId: event.streamId,
+        addedAmount: event.addedAmount,
+        newTotalAmount: event.newTotalAmount,
+        newEndTime: event.newEndTime,
+        ledger: event.ledger,
+        eventId: event.id,
+      }, tx),
+      server, contractId, networkPassphrase, event, tx,
+    ),
+
+  recipient_transferred: async (server, contractId, networkPassphrase, event, tx) =>
+    orReconcile(
+      await applyRecipientTransfer({
+        streamId: event.streamId,
+        newRecipient: event.newRecipient,
         ledger: event.ledger,
         eventId: event.id,
       }, tx),
