@@ -10,6 +10,7 @@ import { mapStreamResponse, parseFields } from "../../lib/stream-view.js";
 import { parseStreamId } from "../../lib/stream-id.js";
 import {
   parseAmount,
+  parseAtTimestamp,
   parseCancelled,
   parseIncludeTotal,
   parseReferenceFilter,
@@ -37,6 +38,7 @@ interface ListStreamsQuery {
   ids?: string;
   sender?: string;
   recipient?: string;
+  participant?: string;
   token?: string;
   limit?: string;
   offset?: string;
@@ -51,6 +53,10 @@ interface ListStreamsQuery {
   fields?: string;
   format?: "csv" | "json";
   reference?: string;
+  createdAfterLedger?: string;
+  createdBeforeLedger?: string;
+  startsAfter?: string;
+  startsBefore?: string;
 }
 
 export function registerListStreamsRoute(app: FastifyInstance): void {
@@ -94,6 +100,10 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
               description:
                 "Filter by recipient Stellar address. Trimmed and uppercased before matching.",
               examples: ["GBLDDFU4L4AUB67M7NDS56VMMW7N6N5Q5T6XQIQG45Q6S6BZYF2K36L7"],
+            },
+            participant: {
+              type: "string",
+              description: "Filter streams where the address is either the sender or recipient.",
             },
             token: {
               type: "string",
@@ -181,6 +191,10 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
                 "Filter by exact stream reference bytes. Accepts either 0x-prefixed hex (e.g. 0x696e762d31) or UTF-8 text (e.g. inv-1), up to 64 bytes.",
               examples: ["inv-42", "0x696e762d3432"],
             },
+            createdAfterLedger: { type: "string", description: "Only streams created after this ledger." },
+            createdBeforeLedger: { type: "string", description: "Only streams created before this ledger." },
+            startsAfter: { type: "string", description: "Only streams starting after this Unix timestamp." },
+            startsBefore: { type: "string", description: "Only streams starting before this Unix timestamp." },
           },
           additionalProperties: false,
         },
@@ -270,6 +284,7 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         ids?: bigint[];
         sender?: string;
         recipient?: string;
+        participant?: string;
         token?: string;
         cancelled?: boolean;
         status?: "pending" | "streaming" | "completed" | "cancelled";
@@ -279,6 +294,10 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         reference?: Uint8Array;
         sortKey?: "streamId" | "endTime" | "totalAmount" | "createdLedger";
         sortDirection?: "asc" | "desc";
+        createdAfterLedger?: number;
+        createdBeforeLedger?: number;
+        startsAfter?: bigint;
+        startsBefore?: bigint;
       } = {};
       if (query.ids !== undefined) {
         const parts = query.ids.split(",");
@@ -303,6 +322,28 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
           return sendError(reply, request, 400, "VALIDATION_ERROR", `invalid ${field} address`);
         }
         filter[field] = normalized;
+      }
+      if (query.participant !== undefined) {
+        if (query.sender !== undefined || query.recipient !== undefined) {
+          return sendError(reply, request, 400, "VALIDATION_ERROR", "participant cannot be combined with sender or recipient");
+        }
+        const normalized = normalizeAddress(query.participant);
+        if (!normalized) return sendError(reply, request, 400, "VALIDATION_ERROR", "invalid participant address");
+        filter.participant = normalized;
+      }
+      for (const field of ["createdAfterLedger", "createdBeforeLedger"] as const) {
+        if (query[field] === undefined) continue;
+        const value = parseAtTimestamp(query[field]);
+        if (value === null || value > BigInt(Number.MAX_SAFE_INTEGER)) {
+          return sendError(reply, request, 400, "VALIDATION_ERROR", `invalid ${field}`);
+        }
+        filter[field] = Number(value);
+      }
+      for (const field of ["startsAfter", "startsBefore"] as const) {
+        if (query[field] === undefined) continue;
+        const value = parseAtTimestamp(query[field]);
+        if (value === null) return sendError(reply, request, 400, "VALIDATION_ERROR", `invalid ${field}`);
+        filter[field] = value;
       }
 
       filter.cancelled = parseCancelled(query.cancelled);
