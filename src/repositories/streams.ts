@@ -96,6 +96,7 @@ export interface StreamFilter {
   ids?: bigint[];
   sender?: string;
   recipient?: string;
+  participant?: string;
   token?: string;
   cancelled?: boolean;
   status?: "pending" | "streaming" | "completed" | "cancelled";
@@ -104,6 +105,10 @@ export interface StreamFilter {
   offset?: number;
   minAmount?: bigint;
   maxAmount?: bigint;
+  createdAfterLedger?: number;
+  createdBeforeLedger?: number;
+  startsAfter?: bigint;
+  startsBefore?: bigint;
   reference?: Uint8Array;
   sortKey?: SortKey;
   sortDirection?: SortDirection;
@@ -435,6 +440,7 @@ function whereFromFilter(filter: StreamFilter, now?: bigint): Prisma.StreamWhere
   const where: Prisma.StreamWhereInput = {};
   if (filter.sender) where.sender = filter.sender;
   if (filter.recipient) where.recipient = filter.recipient;
+  if (filter.participant) where.OR = [{ sender: filter.participant }, { recipient: filter.participant }];
   if (filter.token) where.token = filter.token;
   if (filter.reference !== undefined) where.reference = Buffer.from(filter.reference);
   if (filter.cancelled !== undefined) where.cancelled = filter.cancelled;
@@ -508,6 +514,19 @@ function whereFromFilter(filter: StreamFilter, now?: bigint): Prisma.StreamWhere
     where.totalAmount = {
       ...(filter.minAmount === undefined ? {} : { gte: decimal(filter.minAmount) }),
       ...(filter.maxAmount === undefined ? {} : { lte: decimal(filter.maxAmount) }),
+    };
+  }
+
+  if (filter.createdAfterLedger !== undefined || filter.createdBeforeLedger !== undefined) {
+    where.createdLedger = {
+      ...(filter.createdAfterLedger === undefined ? {} : { gt: filter.createdAfterLedger }),
+      ...(filter.createdBeforeLedger === undefined ? {} : { lt: filter.createdBeforeLedger }),
+    };
+  }
+  if (filter.startsAfter !== undefined || filter.startsBefore !== undefined) {
+    where.startTime = {
+      ...(filter.startsAfter === undefined ? {} : { gt: filter.startsAfter }),
+      ...(filter.startsBefore === undefined ? {} : { lt: filter.startsBefore }),
     };
   }
 
