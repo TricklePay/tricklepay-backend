@@ -4,6 +4,10 @@ The TricklePay backend is a **Fastify** service, and it has no configuration fra
 
 This guide covers where a value comes from and which value wins when two sources disagree. The list of variables, their defaults and whether they are required lives in the [README configuration table](../README.md#configuration); the annotated template to copy from is [`.env.example`](../.env.example).
 
+## ADMIN_TOKEN lifecycle
+
+Generate an administrator token with a cryptographically secure random value, for example `openssl rand -hex 32`, and store it only in the deployment secret manager. The token authorizes administrative endpoints and must never be committed or included in logs. To rotate without downtime, provision the replacement token in the secret store, restart or roll the API instances so they all load it, verify an authenticated admin request, then revoke the previous token. Restrict admin routes at the network boundary (private ingress, VPN, firewall, or an allowlisted proxy); bearer-token authentication is not a substitute for limiting public exposure.
+
 ---
 
 ## How configuration is loaded
