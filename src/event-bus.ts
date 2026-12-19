@@ -5,7 +5,7 @@ import type { StreamEvent } from "./chain/events.js";
 
 import { MAX_SSE_CONNECTIONS } from "./lib/sse-limits.js";
 
-export type StreamUpdateKind = "created" | "withdrawn" | "cancelled";
+export type StreamUpdateKind = Extract<StreamEvent["kind"], "created" | "withdrawn" | "cancelled">;
 
 /** Event payload emitted when a stream state transition is persisted. */
 export interface StreamUpdateEvent {
