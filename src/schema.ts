@@ -30,6 +30,7 @@ export const TOKEN_SUMMARY_SCHEMA_ID = "TokenSummary";
 export const TOKEN_LIST_RESPONSE_SCHEMA_ID = "TokenListResponse";
 export const ACCOUNT_STREAM_SUMMARY_SCHEMA_ID = "AccountStreamSummary";
 export const ACCOUNT_SUMMARY_RESPONSE_SCHEMA_ID = "AccountSummaryResponse";
+export const ACCOUNT_EVENT_FEED_RESPONSE_SCHEMA_ID = "AccountEventFeedResponse";
 
 // ---------------------------------------------------------------------------
 // StreamView — a single token stream as the API renders it.
@@ -500,6 +501,29 @@ export const accountSummaryResponseSchema = {
   properties: {
     incoming: { $ref: ACCOUNT_STREAM_SUMMARY_SCHEMA_ID },
     outgoing: { $ref: ACCOUNT_STREAM_SUMMARY_SCHEMA_ID },
+  },
+} as const;
+
+// ---------------------------------------------------------------------------
+// AccountEventFeedResponse — paginated indexed events for an account (#927).
+// ---------------------------------------------------------------------------
+export const accountEventFeedResponseSchema = {
+  $id: ACCOUNT_EVENT_FEED_RESPONSE_SCHEMA_ID,
+  type: "object",
+  description:
+    "Paginated list of indexed events where the requested address appears as sender or recipient, " +
+    "returned newest first. Use the nextCursor to fetch the next page.",
+  required: ["events"],
+  properties: {
+    events: {
+      type: "array",
+      items: { $ref: STREAM_EVENT_SCHEMA_ID },
+      description: "Events on this page, newest first.",
+    },
+    nextCursor: {
+      type: "string",
+      description: "Opaque cursor for the next page. Absent when this is the last page.",
+    },
   },
 } as const;
 

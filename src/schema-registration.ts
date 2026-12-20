@@ -14,6 +14,7 @@ import type { FastifyInstance } from "fastify";
 import {
   accountStreamSummarySchema,
   accountSummaryResponseSchema,
+  accountEventFeedResponseSchema,
   apiErrorSchema,
   apiIndexSchema,
   indexerStatusSchema,
@@ -42,6 +43,7 @@ export const SHARED_SCHEMAS = [
   tokenListResponseSchema,
   accountStreamSummarySchema,
   accountSummaryResponseSchema,
+  accountEventFeedResponseSchema,
   indexerStatusSchema,
   apiErrorSchema,
   problemDetailsSchema,

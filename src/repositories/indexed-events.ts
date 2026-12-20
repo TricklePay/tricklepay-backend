@@ -128,6 +128,47 @@ export function indexedEventFromDecoded(event: StreamEvent): IndexedEventRecord 
   };
 }
 
+export interface AccountEventFeedOptions {
+  kind?: IndexedEventKind;
+  /** Opaque cursor: an eventId. The page returns events with eventId < cursor. */
+  cursor?: string;
+  limit?: number;
+}
+
+export const DEFAULT_ACCOUNT_EVENT_LIMIT = 50;
+export const MAX_ACCOUNT_EVENT_LIMIT = 100;
+
+/**
+ * Returns indexed events where the given address appears as sender or
+ * recipient, newest first (descending eventId). Supports cursor-based
+ * pagination and optional kind filter.
+ */
+export async function listIndexedEventsByAccount(
+  address: string,
+  opts: AccountEventFeedOptions = {},
+): Promise<IndexedEventRecord[]> {
+  return measureRepositoryCall("listIndexedEventsByAccount", async () => {
+    const limit = Math.min(opts.limit ?? DEFAULT_ACCOUNT_EVENT_LIMIT, MAX_ACCOUNT_EVENT_LIMIT);
+    const where: Prisma.IndexedEventWhereInput = {
+      OR: [{ sender: address }, { recipient: address }],
+    };
+    if (opts.kind !== undefined) {
+      where.kind = opts.kind;
+    }
+    if (opts.cursor !== undefined) {
+      where.eventId = { lt: opts.cursor };
+    }
+    const rows = await withQueryTimeout(
+      prisma.indexedEvent.findMany({
+        where,
+        orderBy: { eventId: "desc" },
+        take: limit + 1,
+      }),
+    );
+    return rows as unknown as IndexedEventRecord[];
+  });
+}
+
 export async function recordIndexedEvent(
   record: IndexedEventRecord,
   tx?: Prisma.TransactionClient,

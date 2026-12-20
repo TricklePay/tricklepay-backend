@@ -92,6 +92,8 @@ model IndexedEvent {
 
   @@index([streamId, ledger])
   @@index([ledger])
+  @@index([sender, eventId(sort: Desc)])
+  @@index([recipient, eventId(sort: Desc)])
 }
 
 // An event that the indexer failed to apply. Recorded so that an operator can
