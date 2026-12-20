@@ -43,7 +43,7 @@ Error responses are **always JSON**, regardless of `Accept` header:
 The first row contains column names matching JSON field names:
 
 ```csv
-id,sender,recipient,token,totalAmount,withdrawn,vested,withdrawable,locked,startTime,endTime,cliffTime,cancelled,cancelledAt,progress,status
+id,sender,recipient,token,totalAmount,withdrawn,vested,withdrawable,locked,startTime,endTime,cliffTime,cancelled,cancelledAt,progress,status,updatedLedger,chainCreatedAt,reference
 ```
 
 ### Field Mapping
@@ -66,6 +66,9 @@ id,sender,recipient,token,totalAmount,withdrawn,vested,withdrawable,locked,start
 | `cancelledAt` | `cancelledAt` | string or empty | Unix seconds or empty | `"1715000000"` or empty |
 | `progress` | `progress` | number | Basis points (0-10000) | `7500` |
 | `status` | `status` | string | Enum value | `"streaming"` |
+| `updatedLedger` | `updatedLedger` | integer | Ledger sequence | `200` |
+| `chainCreatedAt` | `chainCreatedAt` | string or empty | Unix seconds or empty | `"1700000000"` or empty |
+| `reference` | `reference` | string or empty | Hex-encoded bytes or empty | `"696e766f6963652d3432"` or empty |
 
 ### RFC 4180 Compliance
 
