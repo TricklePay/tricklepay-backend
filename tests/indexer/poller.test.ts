@@ -849,4 +849,56 @@ describe("Poller", () => {
       expect(lines.filter((l) => l.msg === LAG_WARNING)).toHaveLength(0);
     });
   });
+
+  describe("cancellable backoff sleep", () => {
+    it("stop() during a backoff sleep resolves start() without waiting for the full delay", async () => {
+      vi.useFakeTimers();
+      try {
+        const BACKOFF_MS = 30_000;
+        const poller = new Poller(server, { ...config, pollIntervalMs: BACKOFF_MS }, log);
+
+        // The first getContractEvents call succeeds and triggers saveIndexerPosition,
+        // which we use to call stop() while the poller is mid-sleep between ticks.
+        let savedOnce = false;
+        indexerState.saveIndexerPosition.mockImplementation(async () => {
+          if (!savedOnce) {
+            savedOnce = true;
+            // stop() must immediately cancel the in-flight sleep; without the fix
+            // the poller would sit inside sleep() for the full BACKOFF_MS.
+            poller.stop();
+          }
+        });
+
+        chain.getContractEvents.mockResolvedValue(pageOf([]));
+
+        // start() is running in the background; it will sleep after the first tick.
+        const startPromise = poller.start();
+
+        // The first tick is synchronous (pollIntervalMs is the sleep duration, not a
+        // delay before the first tick). Let it complete, which triggers saveIndexerPosition
+        // which calls stop(), which should cancel the subsequent sleep.
+        // With fake timers we just need to let pending microtasks drain.
+        await vi.advanceTimersByTimeAsync(0);
+
+        // If stop() correctly cancelled the sleep, startPromise resolves now
+        // without needing to advance the clock by BACKOFF_MS.
+        await startPromise;
+
+        // No timer should be left pending: the timeout was cleared by stop().
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stop() before any sleep is called still works (no pending timer)", async () => {
+      const poller = new Poller(server, config, log);
+      poller.stop();
+      // cancelBackoff is undefined — calling stop() again must not throw.
+      poller.stop();
+      // start() should return immediately because running is false from the start.
+      chain.getContractEvents.mockResolvedValue(pageOf([]));
+      await expect(poller.start()).resolves.toBeUndefined();
+    });
+  });
 });
