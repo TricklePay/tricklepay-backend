@@ -41,9 +41,16 @@ export interface IndexedEventRecord {
   closedAt: bigint | null;
 }
 
+/** One page of a stream's events: rows after the `after` event id, at most `limit`. */
+export interface IndexedEventPage {
+  limit: number;
+  after?: string;
+}
+
 export async function listIndexedEvents(
   streamId: bigint,
   kind?: IndexedEventKind,
+  page?: IndexedEventPage,
 ): Promise<IndexedEventRecord[]> {
   return measureRepositoryCall("listIndexedEvents", async () => {
   const where: Prisma.IndexedEventWhereInput = {
@@ -52,10 +59,14 @@ export async function listIndexedEvents(
   if (kind !== undefined) {
     where.kind = kind;
   }
+  if (page?.after !== undefined) {
+    where.eventId = { gt: page.after };
+  }
   const rows = await withQueryTimeout(
     prisma.indexedEvent.findMany({
       where,
       orderBy: { eventId: "asc" },
+      ...(page ? { take: page.limit } : {}),
     }),
   );
   return rows as unknown as IndexedEventRecord[];
@@ -68,13 +79,17 @@ export async function listIndexedEvents(
 export async function listIndexedEventsWithCumulative(
   streamId: bigint,
   kind?: IndexedEventKind,
+  page?: IndexedEventPage,
 ): Promise<(IndexedEventRecord & { cumulativeWithdrawn: DecimalField | null })[]> {
   const streamIdStr = streamId.toString();
   const kindFilter = kind !== undefined ? `AND kind = '${kind}'` : "";
   
   // Use a window function to compute running withdrawal totals in order.
   // Only withdrawal events carry an amount; other events get null.
+  // The totals are computed over the whole history first and the page is cut
+  // afterwards, so a later page still carries the correct running total.
   const query = `
+    WITH history AS (
     SELECT 
       "eventId",
       "kind",
@@ -97,11 +112,17 @@ export async function listIndexedEventsWithCumulative(
         AS "cumulativeWithdrawn"
     FROM "IndexedEvent"
     WHERE "streamId" = $1 ${kindFilter}
+    )
+    SELECT * FROM history
+    WHERE ($2::text IS NULL OR "eventId" > $2::text)
     ORDER BY "eventId" ASC
+    ${page ? "LIMIT $3" : ""}
   `;
 
+  const params: unknown[] = [streamIdStr, page?.after ?? null];
+  if (page) params.push(page.limit);
   const rows = await withQueryTimeout(
-    prisma.$queryRawUnsafe(query, streamIdStr),
+    prisma.$queryRawUnsafe(query, ...params),
   );
   return rows as (IndexedEventRecord & { cumulativeWithdrawn: DecimalField | null })[];
 }

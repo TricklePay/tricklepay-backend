@@ -295,6 +295,7 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
       "Link",
       "X-Indexer-Lag-Ledgers",
       "X-Data-Stale",
+      "X-Next-Cursor",
     ],
   });
 
