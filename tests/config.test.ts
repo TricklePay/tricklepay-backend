@@ -690,6 +690,27 @@ describe("loadConfig — ENABLE_DOCS_UI", () => {
   });
 });
 
+describe("loadConfig — ADMIN_TOKEN", () => {
+  it("rejects a token shorter than 32 characters", () => {
+    withEnv({ ADMIN_TOKEN: "short" }, () => {
+      expect(() => loadConfig()).toThrow(/ADMIN_TOKEN must be at least 32 characters/);
+    });
+  });
+
+  it("keeps a valid token, trimmed", () => {
+    const token = "a".repeat(32);
+    withEnv({ ADMIN_TOKEN: `  ${token}  ` }, () => {
+      expect(loadConfig().adminToken).toBe(token);
+    });
+  });
+
+  it("disables admin endpoints for a whitespace-only value", () => {
+    withEnv({ ADMIN_TOKEN: "   " }, () => {
+      expect(loadConfig().adminToken).toBeUndefined();
+    });
+  });
+});
+
 describe("loadConfig — METRICS_TOKEN", () => {
   it("leaves the endpoint unauthenticated when unset or blank", () => {
     withEnv({ METRICS_TOKEN: undefined }, () => {

@@ -11,6 +11,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { rpc } from "@stellar/stellar-sdk";
 
 import type { Config } from "../config.js";
+import { tokenMatches } from "../lib/token-compare.js";
 
 import { replayFailedEvents, type ReplayFailedEventsSummary } from "../indexer/replay.js";
 
@@ -38,6 +39,7 @@ export function adminRoutes(config: Config) {
     if (!config.adminToken) {
       return;
     }
+    const adminToken = config.adminToken;
 
     const server = createRpcServer(config);
 
@@ -138,7 +140,7 @@ export function adminRoutes(config: Config) {
         }
 
         const token = authHeader.slice(7); // Remove "Bearer " prefix
-        if (token !== config.adminToken) {
+        if (!tokenMatches(token, adminToken)) {
           request.log.warn({ requestId: request.id }, "admin replay: invalid token");
           return reply.status(401).send({
             code: "REQUEST_ERROR",

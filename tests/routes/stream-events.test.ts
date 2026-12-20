@@ -156,7 +156,7 @@ describe("GET /streams/:id/events", () => {
 
     const response = await getHistory("42", "?kind=withdrawn");
     expect(response.statusCode).toBe(200);
-    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenCalledWith(42n, "withdrawn");
+    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenCalledWith(42n, "withdrawn", { limit: 51 });
     expect(response.json()).toEqual([
       expect.objectContaining({
         eventId: "0000000000000000000002",
@@ -172,7 +172,7 @@ describe("GET /streams/:id/events", () => {
 
     const response = await getHistory("42", "?kind=created");
     expect(response.statusCode).toBe(200);
-    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenCalledWith(42n, "created");
+    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenCalledWith(42n, "created", { limit: 51 });
   });
 
   it("passes cancelled kind to repository when kind=cancelled", async () => {
@@ -181,7 +181,7 @@ describe("GET /streams/:id/events", () => {
 
     const response = await getHistory("42", "?kind=cancelled");
     expect(response.statusCode).toBe(200);
-    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenCalledWith(42n, "cancelled");
+    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenCalledWith(42n, "cancelled", { limit: 51 });
   });
 
   it("passes undefined kind to repository when kind query parameter is omitted", async () => {
@@ -190,7 +190,7 @@ describe("GET /streams/:id/events", () => {
 
     const response = await getHistory("42");
     expect(response.statusCode).toBe(200);
-    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenCalledWith(42n, undefined);
+    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenCalledWith(42n, undefined, { limit: 51 });
   });
 
   it("returns 400 for an unknown kind", async () => {

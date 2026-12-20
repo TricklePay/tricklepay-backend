@@ -6,7 +6,7 @@ This guide covers where a value comes from and which value wins when two sources
 
 ## ADMIN_TOKEN lifecycle
 
-Generate an administrator token with a cryptographically secure random value, for example `openssl rand -hex 32`, and store it only in the deployment secret manager. The token authorizes administrative endpoints and must never be committed or included in logs. To rotate without downtime, provision the replacement token in the secret store, restart or roll the API instances so they all load it, verify an authenticated admin request, then revoke the previous token. Restrict admin routes at the network boundary (private ingress, VPN, firewall, or an allowlisted proxy); bearer-token authentication is not a substitute for limiting public exposure.
+`ADMIN_TOKEN` must be at least 32 characters after trimming; a shorter value fails startup with an error naming the variable, and a blank value disables the admin endpoints. Generate an administrator token with a cryptographically secure random value, for example `openssl rand -hex 32`, and store it only in the deployment secret manager. The token authorizes administrative endpoints and must never be committed or included in logs. To rotate without downtime, provision the replacement token in the secret store, restart or roll the API instances so they all load it, verify an authenticated admin request, then revoke the previous token. Restrict admin routes at the network boundary (private ingress, VPN, firewall, or an allowlisted proxy); bearer-token authentication is not a substitute for limiting public exposure.
 
 ---
 
