@@ -157,6 +157,53 @@ describe("StreamEventBus", () => {
     expect(bus.getMaxListeners()).toBe(MAX_SSE_CONNECTIONS);
   });
 
+  it("isolates a throwing stream listener — others still run and emitStreamUpdate does not throw", () => {
+    const bus = new StreamEventBus();
+    const thrower = vi.fn().mockImplementation(() => { throw new Error("listener boom"); });
+    const after = vi.fn();
+
+    bus.onStreamUpdate(42n, thrower);
+    bus.onStreamUpdate(42n, after);
+
+    const update = makeUpdate(42n);
+    expect(() => bus.emitStreamUpdate(update)).not.toThrow();
+
+    expect(thrower).toHaveBeenCalledTimes(1);
+    expect(after).toHaveBeenCalledTimes(1);
+    expect(after).toHaveBeenCalledWith(update);
+  });
+
+  it("isolates a throwing wildcard listener — others still run and emitStreamUpdate does not throw", () => {
+    const bus = new StreamEventBus();
+    const thrower = vi.fn().mockImplementation(() => { throw new Error("wildcard boom"); });
+    const afterStream = vi.fn();
+    const afterWildcard = vi.fn();
+
+    bus.onStreamUpdate(42n, afterStream);
+    bus.onAnyStreamUpdate(thrower);
+    bus.onAnyStreamUpdate(afterWildcard);
+
+    const update = makeUpdate(42n);
+    expect(() => bus.emitStreamUpdate(update)).not.toThrow();
+
+    expect(afterStream).toHaveBeenCalledTimes(1);
+    expect(thrower).toHaveBeenCalledTimes(1);
+    expect(afterWildcard).toHaveBeenCalledTimes(1);
+    expect(afterWildcard).toHaveBeenCalledWith(update);
+  });
+
+  it("logs the error when a listener throws and a logger is provided", () => {
+    const warn = vi.fn();
+    const bus = new StreamEventBus(undefined, { warn });
+    const thrower = vi.fn().mockImplementation(() => { throw new Error("logged boom"); });
+
+    bus.onStreamUpdate(42n, thrower);
+    bus.emitStreamUpdate(makeUpdate(42n));
+
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0][0]).toMatchObject({ err: expect.any(Error), streamId: "42" });
+  });
+
   it("does not warn for many viewers of one stream or the wildcard channel", async () => {
     const bus = new StreamEventBus();
     const warnings: Error[] = [];
