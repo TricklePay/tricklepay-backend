@@ -2,6 +2,7 @@
 
 import type { FastifyInstance } from "fastify";
 
+import { ifNoneMatchMatches, weakEtagFromBody } from "../../lib/etag.js";
 import { listTokens } from "../../repositories/streams.js";
 import {
   RATE_LIMITED_RESPONSE_SCHEMA_ID,
@@ -21,14 +22,23 @@ export function registerTokensRoute(app: FastifyInstance): void {
         tags: ["streams"],
         response: {
           200: { $ref: TOKEN_LIST_RESPONSE_SCHEMA_ID },
+          304: { type: "null" },
           429: { $ref: RATE_LIMITED_RESPONSE_SCHEMA_ID },
           500: { $ref: SERVER_ERROR_RESPONSE_SCHEMA_ID },
         },
       },
     },
-    async (_request, reply) => {
+    async (request, reply) => {
       const tokens = await listTokens();
+
+      const etag = weakEtagFromBody(tokens);
       reply.header("Cache-Control", "public, max-age=30");
+      reply.header("ETag", etag);
+
+      if (ifNoneMatchMatches(request.headers["if-none-match"], etag)) {
+        return reply.code(304).send();
+      }
+
       return tokens;
     },
   );
