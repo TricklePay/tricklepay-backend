@@ -2,7 +2,7 @@ import { rpc } from "@stellar/stellar-sdk";
 
 import { decodeEvent, InvalidEventError } from "../chain/events.js";
 
-import { EVENT_PAGE_LIMIT, getContractEvents, type EventPage } from "../chain/rpc.js";
+import { EVENT_PAGE_LIMIT, getContractEvents, type EventPage, createRpcServers } from "../chain/rpc.js";
 
 import { nowSeconds } from "../lib/time.js";
 
@@ -24,6 +24,8 @@ import {
   pagesFetched,
   pollErrors,
   rpcErrors,
+  indexerActiveRpcEndpoint,
+  indexerRpcSwitchoverCount,
 } from "../metrics.js";
 
 import {
@@ -88,6 +90,17 @@ export class Poller {
   // is logged when the lag crosses the threshold rather than on every page, so
   // a long backfill or a stall produces one line instead of one per tick.
   private lagWarned = false;
+  // Array of RPC servers: primary followed by fallbacks
+  private readonly rpcServers: rpc.Server[];
+  // Index of currently active server (0=primary, 1+=fallback)
+  private activeRpcIndex = 0;
+  // Consecutive failures on the current active server
+  private consecutiveRpcFailures = 0;
+  // Threshold for consecutive failures before rotating to next server
+  private readonly maxFailuresBeforeFallback = 5;
+  // Success count on current server before rotating back to primary
+  private successCountBeforeBackoff = 0;
+  private readonly successCountToRotateBack = 10;
   private readonly log: Logger;
 
   constructor(
@@ -96,6 +109,8 @@ export class Poller {
     logger: Logger,
   ) {
     this.log = logger.child({ module: "indexer" });
+    this.rpcServers = createRpcServers(config);
+    indexerActiveRpcEndpoint.set(0);
   }
 
   // Whether the indexer has made progress. The readiness endpoint uses this to
@@ -188,6 +203,46 @@ export class Poller {
     );
   }
 
+  // Tracks an RPC failure and rotates to fallback endpoint if threshold reached.
+  private handleRpcFailure(): void {
+    this.consecutiveRpcFailures++;
+    // If we have fallbacks and hit the failure threshold, switch to next endpoint
+    if (this.consecutiveRpcFailures >= this.maxFailuresBeforeFallback && this.activeRpcIndex < this.rpcServers.length - 1) {
+      this.activeRpcIndex++;
+      indexerActiveRpcEndpoint.set(this.activeRpcIndex);
+      indexerRpcSwitchoverCount.inc();
+      this.consecutiveRpcFailures = 0;
+      this.successCountBeforeBackoff = 0;
+      this.log.warn(
+        { previousIndex: this.activeRpcIndex - 1, activeIndex: this.activeRpcIndex, rpcUrl: this.config.fallbackRpcUrls[this.activeRpcIndex - 1] || this.config.rpcUrl },
+        "switched to fallback RPC endpoint due to repeated failures",
+      );
+    }
+  }
+
+  // Tracks an RPC success and may rotate back to primary endpoint.
+  private handleRpcSuccess(): void {
+    this.consecutiveRpcFailures = 0;
+    // If we're on a fallback, track successes to rotate back to primary
+    if (this.activeRpcIndex > 0) {
+      this.successCountBeforeBackoff++;
+      if (this.successCountBeforeBackoff >= this.successCountToRotateBack) {
+        this.activeRpcIndex = 0;
+        indexerActiveRpcEndpoint.set(0);
+        this.successCountBeforeBackoff = 0;
+        this.log.info(
+          { previousIndex: 0, activeIndex: this.activeRpcIndex, rpcUrl: this.config.rpcUrl },
+          "rotated back to primary RPC endpoint after successful recovery",
+        );
+      }
+    }
+  }
+
+  // Returns the currently active RPC server.
+  private getActiveRpcServer(): rpc.Server {
+    return this.rpcServers[this.activeRpcIndex];
+  }
+
   stop(): void {
     this.running = false;
   }
@@ -208,7 +263,7 @@ export class Poller {
       return { cursor: saved.cursor, lastLedger: saved.lastLedger };
     }
     if (this.config.startLedger > 0) {
-      const latest = await this.server.getLatestLedger();
+      const latest = await this.getActiveRpcServer().getLatestLedger();
       // Re-checked here because resolveStart runs again on a fresh state even
       // when startup already validated the value; both paths share the single
       // implementation in config.ts.
@@ -216,7 +271,7 @@ export class Poller {
       this.log.info({ ledger: this.config.startLedger }, "backfilling from configured ledger");
       return { startLedger: this.config.startLedger, lastLedger: this.config.startLedger - 1 };
     }
-    const latest = await this.server.getLatestLedger();
+    const latest = await this.getActiveRpcServer().getLatestLedger();
     this.log.info({ ledger: latest.sequence }, "starting from latest ledger");
     return { startLedger: latest.sequence, lastLedger: latest.sequence };
   }
@@ -244,9 +299,14 @@ export class Poller {
       let page: EventPage;
       const requestedCursor = current.cursor;
       try {
-        page = await getContractEvents(this.server, this.config.contractId, current);
+        page = await getContractEvents(this.getActiveRpcServer(), this.config.contractId, current);
+        this.handleRpcSuccess();
       } catch (err) {
-        rpcErrors.inc({ operation: "getContractEvents" });
+        const activeUrl = this.activeRpcIndex === 0 
+          ? this.config.rpcUrl 
+          : this.config.fallbackRpcUrls[this.activeRpcIndex - 1];
+        rpcErrors.inc({ operation: "getContractEvents", endpoint: activeUrl });
+        this.handleRpcFailure();
         throw err;
       }
 
