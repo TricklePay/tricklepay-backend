@@ -24,6 +24,22 @@ const DEFAULT_RPC_URLS: Record<string, string> = {
   mainnet: "https://mainnet.sorobanrpc.com",
 };
 
+/** Shortest ADMIN_TOKEN accepted; a short token is trivial to guess. */
+export const MIN_ADMIN_TOKEN_LENGTH = 32;
+
+// ADMIN_TOKEN is optional: unset or blank disables the admin endpoints. A set
+// value must be long enough that it cannot be guessed.
+function adminTokenSetting(): string | undefined {
+  const token = process.env.ADMIN_TOKEN?.trim();
+  if (!token) return undefined;
+  if (token.length < MIN_ADMIN_TOKEN_LENGTH) {
+    throw new Error(
+      `ADMIN_TOKEN must be at least ${MIN_ADMIN_TOKEN_LENGTH} characters (got ${token.length}); generate one with \`openssl rand -hex 32\``,
+    );
+  }
+  return token;
+}
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value || value.trim() === "") {
@@ -425,7 +441,7 @@ export function loadConfig(): Config {
     readinessRetryAfterSeconds,
     // An empty value means "no token", preserving the unauthenticated default.
     metricsToken: process.env.METRICS_TOKEN?.trim() || undefined,
-    adminToken: process.env.ADMIN_TOKEN?.trim() || undefined,
+    adminToken: adminTokenSetting(),
     // The UI is on by default; ENABLE_DOCS_UI=false serves only the spec.
     enableDocsUi: boolean("ENABLE_DOCS_UI", true),
   };
