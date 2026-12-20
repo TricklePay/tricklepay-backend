@@ -21,6 +21,7 @@ describe("CORS headers", () => {
       "Retry-After",
       "X-Request-Id",
       "Link",
+      "X-Total-Count",
       "X-Indexer-Lag-Ledgers",
     ];
 

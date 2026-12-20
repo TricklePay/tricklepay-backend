@@ -65,6 +65,26 @@ it("labels the unfiltered token aggregate as total streamed", async () => {
   groupBy.mockRestore();
 });
 
+it("filters the token aggregate by sender", async () => {
+  const sender = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+  const groupBy = vi.spyOn(prisma.stream, "groupBy").mockResolvedValueOnce([] as never);
+
+  await listTokens({ sender });
+
+  expect(groupBy.mock.calls[0]?.[0]).toHaveProperty("where", { sender });
+  groupBy.mockRestore();
+});
+
+it("filters the token aggregate by recipient", async () => {
+  const recipient = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";
+  const groupBy = vi.spyOn(prisma.stream, "groupBy").mockResolvedValueOnce([] as never);
+
+  await listTokens({ recipient });
+
+  expect(groupBy.mock.calls[0]?.[0]).toHaveProperty("where", { recipient });
+  groupBy.mockRestore();
+});
+
 it("returns a bounded aggregate for an account with many streams", async () => {
   const query = vi.spyOn(prisma, "$queryRaw").mockResolvedValueOnce([
     {

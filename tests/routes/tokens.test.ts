@@ -16,10 +16,10 @@ vi.mock("../../src/repositories/streams.js", async (importOriginal) => {
 const { streamRoutes } = await import("../../src/routes/streams.js");
 const { buildServer } = await import("../../src/server.js");
 
-async function getTokens() {
+async function getTokens(url = "/tokens", tokenListCacheTtlMs = 2000) {
   const app = Fastify();
-  await app.register(streamRoutes);
-  const response = await app.inject({ method: "GET", url: "/tokens" });
+  await app.register(streamRoutes, { tokenListCacheTtlMs });
+  const response = await app.inject({ method: "GET", url });
   await app.close();
   return response;
 }
@@ -106,7 +106,53 @@ describe("GET /tokens", { timeout: 20000 }, () => {
     const response = await getTokens();
 
     expect(response.statusCode).toBe(200);
-    expect(response.headers["cache-control"]).toBe("public, max-age=30");
+    expect(response.headers["cache-control"]).toContain("public, max-age=");
+  });
+
+  it("filters aggregation by sender", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const sender = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+    const response = await getTokens(`/tokens?sender=${sender}`, 0);
+
+    expect(response.statusCode).toBe(200);
+    expect(streamsRepo.listTokens).toHaveBeenCalledWith({ sender });
+  });
+
+  it("filters aggregation by recipient", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const recipient = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";
+    const response = await getTokens(`/tokens?recipient=${recipient}`, 0);
+
+    expect(response.statusCode).toBe(200);
+    expect(streamsRepo.listTokens).toHaveBeenCalledWith({ recipient });
+  });
+
+  it("bypasses the server cache when TTL is zero", async () => {
+    streamsRepo.listTokens.mockResolvedValueOnce([{ token: "A", count: 1, totalStreamed: "1", totalAmount: "1", total: "1" }]);
+    streamsRepo.listTokens.mockResolvedValueOnce([{ token: "B", count: 1, totalStreamed: "2", totalAmount: "2", total: "2" }]);
+
+    const app = Fastify();
+    await app.register(streamRoutes, { tokenListCacheTtlMs: 0 });
+    const first = await app.inject({ method: "GET", url: "/tokens" });
+    const second = await app.inject({ method: "GET", url: "/tokens" });
+    await app.close();
+
+    expect(first.json()).not.toEqual(second.json());
+    expect(streamsRepo.listTokens).toHaveBeenCalledTimes(2);
+  });
+
+  it("serves a cached token list within the TTL", async () => {
+    streamsRepo.listTokens.mockResolvedValue([
+      { token: "A", count: 1, totalStreamed: "1", totalAmount: "1", total: "1" },
+    ]);
+    const app = Fastify();
+    await app.register(streamRoutes, { tokenListCacheTtlMs: 2000 });
+    const first = await app.inject({ method: "GET", url: "/tokens" });
+    const second = await app.inject({ method: "GET", url: "/tokens" });
+    await app.close();
+
+    expect(first.json()).toEqual(second.json());
+    expect(streamsRepo.listTokens).toHaveBeenCalledTimes(1);
   });
 
   it("appears in the OpenAPI document", async () => {

@@ -448,6 +448,32 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         offset: usingCursor ? 0 : offset,
       };
 
+      if (total !== undefined) {
+        reply.header("X-Total-Count", total.toString());
+      }
+
+      if (listResult.nextCursor !== undefined) {
+        const nextUrl = new URL(request.raw.url ?? "/streams", "http://localhost");
+        nextUrl.searchParams.set("cursor", listResult.nextCursor);
+        nextUrl.searchParams.delete("offset");
+        reply.header("Link", `<${nextUrl.pathname}${nextUrl.search}>; rel="next"`);
+      }
+      if (usingCursor) {
+        const prevUrl = new URL(request.raw.url ?? "/streams", "http://localhost");
+        prevUrl.searchParams.delete("cursor");
+        prevUrl.searchParams.set("offset", "0");
+        const currentLink = reply.getHeader("Link");
+        const prevLink = `<${prevUrl.pathname}${prevUrl.search}>; rel="prev"`;
+        reply.header("Link", currentLink ? `${currentLink}, ${prevLink}` : prevLink);
+      } else if (offset > 0) {
+        const prevUrl = new URL(request.raw.url ?? "/streams", "http://localhost");
+        prevUrl.searchParams.set("offset", Math.max(0, offset - limit).toString());
+        prevUrl.searchParams.delete("cursor");
+        const currentLink = reply.getHeader("Link");
+        const prevLink = `<${prevUrl.pathname}${prevUrl.search}>; rel="prev"`;
+        reply.header("Link", currentLink ? `${currentLink}, ${prevLink}` : prevLink);
+      }
+
       // ETag includes the fields selection so different field sets get different tags
       const etagInput = query.fields
         ? { ...body, _fields: query.fields }

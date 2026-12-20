@@ -61,6 +61,7 @@ const config: Config = {
   enableDocsUi: true,
   connectionTimeoutMs: 30000,
   summaryCacheTtlMs: 30000,
+  tokenListCacheTtlMs: 2000,
   lagWarnLedgers: 0,
 };
 

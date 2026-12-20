@@ -735,9 +735,17 @@ describe("GET /streams includeTotal", () => {
     const response = await listRequest("/streams?includeTotal=true");
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual(expect.objectContaining({ total: 7 }));
+    expect(response.headers["x-total-count"]).toBe("7");
     expect(streamsRepo.countStreams).toHaveBeenCalledWith(
       expect.objectContaining({ cancelled: undefined, cursor: undefined }),
     );
+  });
+
+  it("omits X-Total-Count when includeTotal is false", async () => {
+    streamsRepo.listStreams.mockResolvedValue({ streams: [] });
+    const response = await listRequest("/streams?includeTotal=false");
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["x-total-count"]).toBeUndefined();
   });
 });
 
@@ -859,6 +867,21 @@ describe("GET /streams cursor pagination", () => {
     const response = await listRequest("/streams?limit=2");
     expect(response.statusCode).toBe(200);
     expect(response.json()).toHaveProperty("nextCursor", cursor);
+  });
+
+  it("adds an RFC 8288 next Link while preserving query parameters", async () => {
+    const cursor = encodeCursor(BigInt(10));
+    streamsRepo.listStreams.mockResolvedValue({
+      streams: [makeStream({ streamId: BigInt(15) })],
+      nextCursor: cursor,
+    });
+    const response = await listRequest("/streams?limit=1&sender=GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN&cancelled=false");
+    expect(response.statusCode).toBe(200);
+    const link = response.headers.link?.toString() ?? "";
+    expect(link).toContain('rel="next"');
+    expect(link).toContain("cursor=");
+    expect(link).toContain("sender=");
+    expect(link).toContain("cancelled=false");
   });
 
   it("reports offset=0 on cursor pages regardless of the offset query parameter", async () => {

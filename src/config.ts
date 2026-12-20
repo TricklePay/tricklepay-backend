@@ -106,6 +106,7 @@ export const DEFAULT_LAG_WARN_LEDGERS = 1000;
 
 // Summary aggregates are expensive and commonly polled, so cache them briefly.
 export const DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS = 2_000;
+export const DEFAULT_TOKEN_LIST_CACHE_TTL_MS = 2_000;
 
 // Default maximum allowed staleness for the indexer position reported by /ready.
 // 0 means disabled (no staleness check).
@@ -287,6 +288,7 @@ export interface Config {
   // Lag in ledgers above which the indexer logs a warning. 0 disables it.
   readonly lagWarnLedgers: number;
   readonly summaryCacheTtlMs: number;
+  readonly tokenListCacheTtlMs: number;
   readonly bodyLimit: number;
   readonly queryStringLimit: number;
   readonly compressionThresholdBytes: number;
@@ -383,6 +385,10 @@ export function loadConfig(): Config {
     summaryCacheTtlMs: integer(
       "STREAM_SUMMARY_CACHE_TTL_MS",
       DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS,
+    ),
+    tokenListCacheTtlMs: integer(
+      "TOKEN_LIST_CACHE_TTL_MS",
+      DEFAULT_TOKEN_LIST_CACHE_TTL_MS,
     ),
     bodyLimit,
     queryStringLimit,
@@ -504,6 +510,7 @@ export function describeConfig(config: Config): LoggedConfig {
     maxPagesPerTick: config.maxPagesPerTick,
     lagWarnLedgers: config.lagWarnLedgers,
     summaryCacheTtlMs: config.summaryCacheTtlMs,
+    tokenListCacheTtlMs: config.tokenListCacheTtlMs,
     bodyLimit: config.bodyLimit,
     queryStringLimit: config.queryStringLimit,
     compressionThresholdBytes: config.compressionThresholdBytes,

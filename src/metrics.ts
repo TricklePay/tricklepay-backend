@@ -373,3 +373,10 @@ export const httpRequestsTotal = new Counter(
   "Total HTTP requests handled.",
   ["method", "route", "status"],
 );
+
+/** Token-list server cache hits and misses. */
+export const tokenListCacheRequests = new Counter(
+  "tricklepay_tokens_cache_requests",
+  "Token-list server cache requests.",
+  ["result"],
+);
