@@ -57,6 +57,8 @@ interface ListStreamsQuery {
   createdBeforeLedger?: string;
   startsAfter?: string;
   startsBefore?: string;
+  endsAfter?: string;
+  endsBefore?: string;
 }
 
 export function registerListStreamsRoute(app: FastifyInstance): void {
@@ -195,6 +197,22 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
             createdBeforeLedger: { type: "string", description: "Only streams created before this ledger." },
             startsAfter: { type: "string", description: "Only streams starting after this Unix timestamp." },
             startsBefore: { type: "string", description: "Only streams starting before this Unix timestamp." },
+            endsAfter: {
+              type: "string",
+              description:
+                "Only streams whose end time is strictly after this Unix timestamp (seconds, non-negative integer). " +
+                "Applied in the database query and combinable with status, the other filters and cursor paging. " +
+                "An invalid value returns 400.",
+              examples: ["1767225600"],
+            },
+            endsBefore: {
+              type: "string",
+              description:
+                "Only streams whose end time is strictly before this Unix timestamp (seconds, non-negative integer). " +
+                "Applied in the database query and combinable with status, the other filters and cursor paging. " +
+                "An invalid value returns 400.",
+              examples: ["1767830400"],
+            },
           },
           additionalProperties: false,
         },
@@ -298,6 +316,8 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         createdBeforeLedger?: number;
         startsAfter?: bigint;
         startsBefore?: bigint;
+        endsAfter?: bigint;
+        endsBefore?: bigint;
       } = {};
       if (query.ids !== undefined) {
         const parts = query.ids.split(",");
@@ -339,7 +359,7 @@ export function registerListStreamsRoute(app: FastifyInstance): void {
         }
         filter[field] = Number(value);
       }
-      for (const field of ["startsAfter", "startsBefore"] as const) {
+      for (const field of ["startsAfter", "startsBefore", "endsAfter", "endsBefore"] as const) {
         if (query[field] === undefined) continue;
         const value = parseAtTimestamp(query[field]);
         if (value === null) return sendError(reply, request, 400, "VALIDATION_ERROR", `invalid ${field}`);

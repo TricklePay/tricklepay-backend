@@ -86,6 +86,35 @@ Covered in [`tests/routes/query-parameters.test.ts`](../tests/routes/query-param
 duplicate values, identical duplicates, percent-encoded duplicates, a single
 parameter still working, and the oversized-query case.
 
+## Stream end time range
+
+`GET /streams` (and `/v1/streams`) can return only the streams that end in a
+time range, for example the streams ending this week:
+
+| Parameter | Type | Meaning |
+|-----------|------|---------|
+| `endsAfter` | Unix seconds | Only streams whose `endTime` is strictly after this value. |
+| `endsBefore` | Unix seconds | Only streams whose `endTime` is strictly before this value. |
+
+```http
+GET /v1/streams?endsAfter=1767225600&endsBefore=1767830400
+```
+
+- Both bounds are exclusive and either can be given alone. A range whose
+  `endsAfter` is not below `endsBefore` matches no streams rather than failing.
+- Values must be non-negative integers no larger than uint64; anything else
+  (`-1`, `1.5`, `soon`, an ISO date) returns `400` with `"invalid endsAfter"`
+  or `"invalid endsBefore"`, like the other filters.
+- The range is applied in the database query, so `limit`, `cursor` paging and
+  `includeTotal` all reflect the filtered set.
+- It combines with every other filter, including `status`. For example
+  `?status=streaming&endsBefore=1767830400` returns the streams that are still
+  running and will end before that time; the status rule and the range are
+  both applied.
+- `endTime` is the stream's scheduled end. A cancelled stream keeps the end time
+  it was created with, so add `status` or `cancelled=false` to leave cancelled
+  streams out.
+
 ## Event history parameters
 
 `GET /streams/:id/events` (and `/v1/streams/:id/events`) returns one stream's
