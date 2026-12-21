@@ -9,6 +9,7 @@ const streamsRepo = vi.hoisted(() => ({
 
 const indexedEventsRepo = vi.hoisted(() => ({
   listIndexedEvents: vi.fn(),
+  listIndexedEventsWithCumulative: vi.fn(),
 }));
 
 vi.mock("../../src/repositories/streams.js", () => streamsRepo);
@@ -191,6 +192,55 @@ describe("GET /streams/:id/events", () => {
     const response = await getHistory("42");
     expect(response.statusCode).toBe(200);
     expect(indexedEventsRepo.listIndexedEvents).toHaveBeenCalledWith(42n, undefined, { limit: 51 });
+  });
+
+  it("passes an inclusive ledger range to the repository", async () => {
+    streamsRepo.getStream.mockResolvedValue(makeStream());
+    indexedEventsRepo.listIndexedEvents.mockResolvedValue([]);
+
+    const response = await getHistory("42", "?fromLedger=100&toLedger=200");
+    expect(response.statusCode).toBe(200);
+    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenCalledWith(42n, undefined, { limit: 51 }, { fromLedger: 100, toLedger: 200 });
+  });
+
+  it("accepts either ledger bound on its own", async () => {
+    streamsRepo.getStream.mockResolvedValue(makeStream());
+    indexedEventsRepo.listIndexedEvents.mockResolvedValue([]);
+
+    expect((await getHistory("42", "?fromLedger=150")).statusCode).toBe(200);
+    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenLastCalledWith(42n, undefined, { limit: 51 }, { fromLedger: 150 });
+    expect((await getHistory("42", "?toLedger=150")).statusCode).toBe(200);
+    expect(indexedEventsRepo.listIndexedEvents).toHaveBeenLastCalledWith(42n, undefined, { limit: 51 }, { toLedger: 150 });
+  });
+
+  it("combines the ledger range with kind, cumulative and the cursor", async () => {
+    streamsRepo.getStream.mockResolvedValue(makeStream());
+    indexedEventsRepo.listIndexedEventsWithCumulative.mockResolvedValue([]);
+
+    const response = await getHistory("42", "?kind=withdrawn&cumulative=true&fromLedger=100&toLedger=100&cursor=0000000000000000000001&limit=10");
+    expect(response.statusCode).toBe(200);
+    expect(indexedEventsRepo.listIndexedEventsWithCumulative).toHaveBeenCalledWith(
+      42n,
+      "withdrawn",
+      { limit: 11, after: "0000000000000000000001" },
+      { fromLedger: 100, toLedger: 100 },
+    );
+    expect(indexedEventsRepo.listIndexedEvents).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["?fromLedger=200&toLedger=100", "fromLedger must not be greater than toLedger"],
+    ["?fromLedger=-1", undefined],
+    ["?toLedger=abc", undefined],
+    ["?fromLedger=1.5", undefined],
+    ["?toLedger=4294967296", undefined],
+  ])("returns 400 for an invalid ledger range %s", async (query, message) => {
+    streamsRepo.getStream.mockResolvedValue(makeStream());
+
+    const response = await getHistory("42", query);
+    expect(response.statusCode).toBe(400);
+    if (message) expect(response.json()).toMatchObject({ code: "VALIDATION_ERROR", error: message });
+    expect(indexedEventsRepo.listIndexedEvents).not.toHaveBeenCalled();
   });
 
   it("returns 400 for an unknown kind", async () => {
