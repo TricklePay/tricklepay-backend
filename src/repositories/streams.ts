@@ -666,17 +666,45 @@ export interface TokenSummary {
   total: string;
 }
 
+export interface TokenPage {
+  /** Maximum number of tokens to return. */
+  limit: number;
+  /** Return only tokens sorted after this one (exclusive). */
+  after?: string;
+}
+
+// Keyset cursor for GET /tokens: the last token of the previous page, wrapped
+// as opaque base64url JSON like the stream list cursor.
+export function encodeTokenCursor(token: string): string {
+  return Buffer.from(JSON.stringify({ token }), "utf8").toString("base64url");
+}
+
+export function decodeTokenCursor(raw: string): string | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+    if (parsed && typeof parsed.token === "string" && parsed.token.length > 0 && parsed.token.length <= 256) {
+      return parsed.token;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // Groups streams by token and returns the distinct tokens with stream count
 // and total streamed amount, including completed and cancelled streams. The
-// sums run in Postgres over decimal columns so amounts stay exact.
-export async function listTokens(): Promise<TokenSummary[]> {
+// sums run in Postgres over decimal columns so amounts stay exact. Tokens are
+// ordered by address; pass a page to read them in bounded slices.
+export async function listTokens(page?: TokenPage): Promise<TokenSummary[]> {
   return measureRepositoryCall("listTokens", async () => {
   const groups = await withQueryTimeout(
     prisma.stream.groupBy({
       by: ["token"],
+      ...(page?.after === undefined ? {} : { where: { token: { gt: page.after } } }),
       _count: { streamId: true },
       _sum: { totalAmount: true },
       orderBy: { token: "asc" },
+      ...(page ? { take: page.limit } : {}),
     }),
   );
 

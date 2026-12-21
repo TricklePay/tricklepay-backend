@@ -15,6 +15,8 @@ import {
   getStream,
   listStreams,
   listTokens,
+  decodeTokenCursor,
+  encodeTokenCursor,
   getAccountSummary,
   orderByFromFilter,
   statusWhere,
@@ -63,6 +65,27 @@ it("labels the unfiltered token aggregate as total streamed", async () => {
   expect(groupBy.mock.calls[0]?.[0]).not.toHaveProperty("where");
   expect(tokens[0]).toMatchObject({ count: 3, totalStreamed: "600" });
   groupBy.mockRestore();
+});
+
+it("pages tokens by address after the cursor token", async () => {
+  const groupBy = vi.spyOn(prisma.stream, "groupBy").mockResolvedValueOnce([] as never);
+
+  await listTokens({ limit: 11, after: "CA2" });
+  expect(groupBy.mock.calls[0]?.[0]).toMatchObject({
+    where: { token: { gt: "CA2" } },
+    orderBy: { token: "asc" },
+    take: 11,
+  });
+  groupBy.mockRestore();
+});
+
+it("round-trips the token cursor and rejects malformed ones", () => {
+  expect(decodeTokenCursor(encodeTokenCursor("CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7"))).toBe(
+    "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
+  );
+  for (const bad of ["", "%%%", Buffer.from("{}").toString("base64url"), Buffer.from('{"token":""}').toString("base64url")]) {
+    expect(decodeTokenCursor(bad)).toBeNull();
+  }
 });
 
 it("returns a bounded aggregate for an account with many streams", async () => {

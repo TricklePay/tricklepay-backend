@@ -11,7 +11,8 @@ their contents, construct them, or depend on their length, character set, or
 apparent structure.
 
 The current implementation happens to be a base64url-encoded JSON object that
-records the last returned stream id plus optional sort details. That encoding
+records the last returned stream id plus optional sort details (or, for
+`GET /tokens`, the last returned token address). That encoding
 is an implementation detail, not part of the API contract. It may change
 without notice — for example, to add a field, compress the payload, or use a
 different encoding entirely.

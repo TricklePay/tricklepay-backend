@@ -291,7 +291,7 @@ header there rather than appending to it.
 | `GET` | `/streams/{id}/schedule` | Evenly spaced vesting curve points for charting, with the cliff step included. Optional `?points=<2–100>` (default 50). May return fewer points than requested for very short streams (zero-duration). Responds `304` to a matching `If-None-Match`. |
 | `GET` | `/streams/{id}/updates` | Server-Sent Events stream (`text/event-stream`) emitting `update` events with the stream view after withdrawals and cancellations. |
 | `GET` | `/accounts/{address}/summary` | Incoming and outgoing stream counts and amount totals for a single Stellar address. |
-| `GET` | `/tokens` | Each distinct streamed token, with its stream count and total streamed amount. |
+| `GET` | `/tokens` | Each distinct streamed token, with its stream count and total streamed amount, ordered by token address. Paginated with `limit` (default 50, max 100) and `cursor`; the response is `{ tokens, limit, nextCursor }`, and `nextCursor` is omitted on the last page. |
 | `GET` | `/metrics` | Prometheus metrics. Optional bearer authentication via `METRICS_TOKEN`. |
 | `POST` | `/admin/replay` | Trigger failed event replay (admin). Requires bearer authentication via `ADMIN_TOKEN`. Only registered when `ADMIN_TOKEN` is set. See [docs/event-replay.md](docs/event-replay.md#admin-api-endpoint). |
 
@@ -778,16 +778,22 @@ curl -s http://localhost:3000/accounts/GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHO
 curl -s http://localhost:3000/tokens | jq
 ```
 ```json
-[
-  {
-    "token": "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
-    "count": 12,
-    "totalStreamed": "1000000000000000",
-    "totalAmount": "1000000000000000",
-    "total": "1000000000000000"
-  }
-]
+{
+  "tokens": [
+    {
+      "token": "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
+      "count": 12,
+      "totalStreamed": "1000000000000000",
+      "totalAmount": "1000000000000000",
+      "total": "1000000000000000"
+    }
+  ],
+  "nextCursor": "eyJ0b2tlbiI6IkNCRlMySFQ0VElIVE1XQTVaTkQ2RkVDMjdCUlJBNFY2SldPRDdKSUlEWlZTUFZBTTdFSjJMWlM3In0",
+  "limit": 50
+}
 ```
+
+Pass `nextCursor` back as `cursor` to read the next page (`/tokens?cursor=...&limit=50`).
 
 For `/tokens`, use `totalStreamed`: it sums allocated amounts across active,
 completed, and cancelled streams, so it is not the amount still escrowed.
