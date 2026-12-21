@@ -13,6 +13,7 @@ import { prisma } from "../db.js";
 import type { Logger } from "../logger.js";
 
 import {
+  applyOutcomeLabel,
   eventsApplied,
   eventsFailed,
   indexerConsecutiveFailures,
@@ -390,7 +391,7 @@ export class Poller {
       // aborts without saving, so the page is read again and this ledger is
       // never claimed as processed on the strength of a write that failed.
       nextState.lastLedger = Math.max(nextState.lastLedger, event.ledger);
-      eventsApplied.inc({ kind: event.kind, outcome });
+      eventsApplied.inc({ kind: event.kind, outcome: applyOutcomeLabel(outcome) });
 
       // Emit the stream update for SSE subscribers after successful apply
       if (outcome === "applied" || outcome === "reconciled") {
