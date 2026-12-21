@@ -280,6 +280,29 @@ const streamStatusSummarySchema = (description: string) =>
           "Sum of withdrawn across the streams in this status (uint128, decimal string).",
         examples: ["25000000000000"],
       },
+      byToken: {
+        type: "object",
+        description: "Counts and totals keyed by token contract address. Omitted if no per-token breakdown requested.",
+        additionalProperties: {
+          type: "object",
+          required: ["count", "totalAmount", "withdrawn"],
+          properties: {
+            count: {
+              type: "integer",
+              description: "Number of streams for this token in this status.",
+              minimum: 0,
+            },
+            totalAmount: {
+              type: "string",
+              description: "Sum of totalAmount for this token in this status (uint128, decimal string).",
+            },
+            withdrawn: {
+              type: "string",
+              description: "Sum of withdrawn for this token in this status (uint128, decimal string).",
+            },
+          },
+        },
+      },
     },
   }) as const;
 

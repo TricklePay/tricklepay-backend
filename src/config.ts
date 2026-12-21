@@ -158,6 +158,12 @@ export const DEFAULT_READINESS_RETRY_AFTER_SECONDS = 5;
 // saving. Used by server.ts when registering @fastify/compress.
 export const DEFAULT_COMPRESSION_THRESHOLD_BYTES = 1024;
 
+// Default pruning job interval in milliseconds. 0 means disabled (off by default).
+export const DEFAULT_PRUNE_INTERVAL_MS = 0;
+
+// Default retention age for the pruning job. Applies only if pruneIntervalMs > 0.
+export const DEFAULT_PRUNE_RETENTION_AGE = "30d";
+
 function positiveInteger(name: string, fallback: number, min: number): number {
   const raw = process.env[name];
   if (!raw || raw.trim() === "") return fallback;
@@ -331,6 +337,11 @@ export interface Config {
   // Whether to serve the interactive Swagger UI at /docs. When false, only
   // /docs/json and /docs/yaml are available. Default: true.
   readonly enableDocsUi: boolean;
+  // In-process pruning interval in milliseconds. 0 disables pruning. Default: 0 (disabled).
+  readonly pruneIntervalMs: number;
+  // Retention age for the in-process pruning job, e.g. "30d", "24h", "60" (defaults to days).
+  // Only used if pruneIntervalMs > 0.
+  readonly pruneRetentionAge: string;
 }
 
 export function loadConfig(): Config {
@@ -444,6 +455,9 @@ export function loadConfig(): Config {
     adminToken: adminTokenSetting(),
     // The UI is on by default; ENABLE_DOCS_UI=false serves only the spec.
     enableDocsUi: boolean("ENABLE_DOCS_UI", true),
+    // Prune job settings. 0 means disabled; a positive value enables the job.
+    pruneIntervalMs: integer("PRUNE_INTERVAL_MS", DEFAULT_PRUNE_INTERVAL_MS),
+    pruneRetentionAge: optional("PRUNE_RETENTION_AGE", DEFAULT_PRUNE_RETENTION_AGE),
   };
 }
 

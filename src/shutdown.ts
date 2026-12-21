@@ -4,15 +4,18 @@
 // Extracted from `index.ts` so the sequence can be unit-tested without booting
 // the process. The order matters:
 //
-// 1. Stop the poller first so it doesn't start new poll ticks or initiate
+// 1. Stop the prune job first so it doesn't start new jobs or acquire/release locks.
+//    `stop()` is synchronous — it clears the timer, though an in-flight prune completes.
+//
+// 2. Stop the poller next so it doesn't start new poll ticks or initiate
 //    fresh database writes. `stop()` is synchronous — it sets a flag and the
 //    current page/transaction finishes, but no new tick begins.
 //
-// 2. Close the HTTP server next. Fastify stops accepting new connections and
+// 3. Close the HTTP server next. Fastify stops accepting new connections and
 //    waits for all in-flight request handlers to complete. Those handlers may
 //    still query the database, so we keep the connection pool open.
 //
-// 3. Disconnect the database last, only after the HTTP server has fully
+// 4. Disconnect the database last, only after the HTTP server has fully
 //    drained, so in-flight requests never hit a closed connection.
 // ---------------------------------------------------------------------------
 
@@ -22,6 +25,8 @@ export interface ShutdownLogger {
 }
 
 export interface ShutdownDeps {
+  /** Stops the prune job from scheduling new runs. Optional. */
+  pruneJob?: { stop: () => void } | null;
   /** Stops the indexer poller from starting new ticks. */
   poller: { stop: () => void };
   /** Closes the HTTP server, awaiting in-flight requests. */
@@ -42,6 +47,9 @@ export function createShutdown(deps: ShutdownDeps): (signal: string) => Promise<
 
   return async (signal: string): Promise<void> => {
     deps.logger.info({ signal }, "shutting down");
+    if (deps.pruneJob) {
+      deps.pruneJob.stop();
+    }
     deps.poller.stop();
     await deps.app.close();
     await deps.disconnect();

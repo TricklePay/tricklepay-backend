@@ -658,6 +658,41 @@ export async function aggregateStreams(where: Prisma.StreamWhereInput): Promise<
   });
 }
 
+export interface StreamAggregateByToken {
+  [token: string]: {
+    count: number;
+    totalAmount: Prisma.Decimal;
+    withdrawn: Prisma.Decimal;
+  };
+}
+
+// Aggregates streams grouped by token within a given status.
+// Returns a map keyed by token address with count and totals for each token.
+export async function aggregateStreamsByToken(
+  where: Prisma.StreamWhereInput,
+): Promise<StreamAggregateByToken> {
+  return measureRepositoryCall("aggregateStreamsByToken", async () => {
+    const rows = await withQueryTimeout(
+      prisma.stream.groupBy({
+        by: ["token"],
+        where,
+        _count: { streamId: true },
+        _sum: { totalAmount: true, withdrawn: true },
+      }),
+    );
+
+    const result: StreamAggregateByToken = {};
+    for (const row of rows) {
+      result[row.token] = {
+        count: row._count.streamId,
+        totalAmount: row._sum.totalAmount ?? new Prisma.Decimal(0),
+        withdrawn: row._sum.withdrawn ?? new Prisma.Decimal(0),
+      };
+    }
+    return result;
+  });
+}
+
 export interface TokenSummary {
   token: string;
   count: number;

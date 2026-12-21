@@ -65,6 +65,54 @@ Every pull request is automatically checked for breaking changes to the OpenAPI 
 
 ---
 
+## Recent Changes
+
+### GET /streams/summary — Per-Token Breakdown (v1.x)
+
+The `/streams/summary` endpoint response now includes an optional `byToken` field for each status group, providing per-token counts and totals. This is a **non-breaking change** because the new field is optional and clients can safely ignore it.
+
+**Before:**
+```json
+{
+  "pending": {
+    "count": 10,
+    "totalAmount": "1000000",
+    "withdrawn": "0"
+  }
+}
+```
+
+**After:**
+```json
+{
+  "pending": {
+    "count": 10,
+    "totalAmount": "1000000",
+    "withdrawn": "0",
+    "byToken": {
+      "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7": {
+        "count": 7,
+        "totalAmount": "700000",
+        "withdrawn": "0"
+      },
+      "CAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA": {
+        "count": 3,
+        "totalAmount": "300000",
+        "withdrawn": "0"
+      }
+    }
+  }
+}
+```
+
+**Migration**: No action required. Existing clients continue to work. Clients can optionally use the new `byToken` field to display per-token details.
+
+---
+
+## Automated Breaking Change Detection in CI
+
+---
+
 ## Communication and Deprecation Process
 
 When a breaking change is deemed necessary:
