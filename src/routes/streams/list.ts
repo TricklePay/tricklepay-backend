@@ -27,7 +27,7 @@ import {
 
 // Above this offset a scan gets expensive enough that callers should page
 // through results in order or narrow them with filters instead.
-const MAX_OFFSET = 10000;
+export const MAX_OFFSET = 10000;
 
 type StreamStatus = "pending" | "streaming" | "completed" | "cancelled";
 
