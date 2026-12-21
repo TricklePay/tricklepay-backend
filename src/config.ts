@@ -78,6 +78,17 @@ function integer(name: string, fallback: number): number {
   return parsed;
 }
 
+// IPv6 clients are rate limited per network prefix (#886); 1-128 bits.
+export const DEFAULT_RATE_LIMIT_IPV6_PREFIX = 64;
+
+function ipv6PrefixSetting(): number {
+  const value = integer("RATE_LIMIT_IPV6_PREFIX", DEFAULT_RATE_LIMIT_IPV6_PREFIX);
+  if (value < 1 || value > 128) {
+    throw new Error("RATE_LIMIT_IPV6_PREFIX must be between 1 and 128");
+  }
+  return value;
+}
+
 // Rate limits and their windows must be positive; zero would either reject
 // every request or reset the window continuously.
 function positiveIntegerSetting(name: string, fallback: number): number {
@@ -320,6 +331,8 @@ export interface Config {
   readonly rateLimitSummaryWindowMs?: number;
   readonly readyMaxStalenessMs: number;
   readonly rateLimitAllowlist: readonly string[];
+  // Leading bits of an IPv6 client address that form its rate-limit key (#886).
+  readonly rateLimitIpv6Prefix?: number;
   readonly maxTrackedRateLimitClients?: number;
   readonly readinessRetryAfterSeconds: number;
   // Optional bearer token for the metrics endpoint. When set, /metrics requires
@@ -438,6 +451,7 @@ export function loadConfig(): Config {
     readyMaxStalenessMs: integer("READY_MAX_STALENESS_MS", DEFAULT_READY_MAX_STALENESS_MS),
     // Addresses that bypass the rate limiter entirely (#allowlist).
     rateLimitAllowlist: parseAllowlist(process.env.RATE_LIMIT_ALLOWLIST),
+    rateLimitIpv6Prefix: ipv6PrefixSetting(),
     readinessRetryAfterSeconds,
     // An empty value means "no token", preserving the unauthenticated default.
     metricsToken: process.env.METRICS_TOKEN?.trim() || undefined,
@@ -535,6 +549,7 @@ export function describeConfig(config: Config): LoggedConfig {
     rateLimitSummaryWindowMs: config.rateLimitSummaryWindowMs,
     readyMaxStalenessMs: config.readyMaxStalenessMs,
     rateLimitAllowlist: config.rateLimitAllowlist,
+    rateLimitIpv6Prefix: config.rateLimitIpv6Prefix,
     maxTrackedRateLimitClients: config.maxTrackedRateLimitClients,
     // Never log the secret itself, only whether one is configured.
     metricsToken: config.metricsToken ? "[redacted]" : undefined,

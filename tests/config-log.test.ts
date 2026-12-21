@@ -62,6 +62,7 @@ const EXPECTED_FIELDS = [
   "rateLimitAllowlist",
   "rateLimitDetailMax",
   "rateLimitDetailWindowMs",
+  "rateLimitIpv6Prefix",
   "rateLimitListMax",
   "rateLimitListWindowMs",
   "rateLimitMax",
