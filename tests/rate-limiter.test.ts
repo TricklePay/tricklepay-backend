@@ -12,4 +12,12 @@ describe("rate-limit route classification", () => {
     ] as const;
     for (const [path, group] of routes) expect(classifyRoute(path)).toBe(group);
   });
+
+  it("gives stream update subscriptions their own group with and without /v1", () => {
+    expect(classifyRoute("/streams/42/updates")).toBe("updates");
+    expect(classifyRoute("/v1/streams/42/updates")).toBe("updates");
+    expect(classifyRoute("/streams/abc/updates")).toBe("default");
+    expect(classifyRoute("/v1/streams/42/updates/extra")).toBe("default");
+    expect(classifyRoute("/v1/streams/42/events")).toBe("detail");
+  });
 });

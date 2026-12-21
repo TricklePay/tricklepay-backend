@@ -11,6 +11,8 @@ import {
   DEFAULT_RATE_LIMIT_MAX,
   DEFAULT_RATE_LIMIT_SUMMARY_MAX,
   DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS,
+  DEFAULT_RATE_LIMIT_UPDATES_MAX,
+  DEFAULT_RATE_LIMIT_UPDATES_WINDOW_MS,
   DEFAULT_RATE_LIMIT_WINDOW_MS,
   DEFAULT_READINESS_RETRY_AFTER_SECONDS,
   DEFAULT_COMPRESSION_THRESHOLD_BYTES,
@@ -146,6 +148,8 @@ describe("loadConfig — default values for unset optional settings", () => {
         RATE_LIMIT_LIST_WINDOW_MS: undefined,
         RATE_LIMIT_SUMMARY_MAX: undefined,
         RATE_LIMIT_SUMMARY_WINDOW_MS: undefined,
+        RATE_LIMIT_UPDATES_MAX: undefined,
+        RATE_LIMIT_UPDATES_WINDOW_MS: undefined,
       },
       () => {
         expect(loadConfig()).toMatchObject({
@@ -172,6 +176,8 @@ describe("loadConfig — default values for unset optional settings", () => {
           rateLimitListWindowMs: DEFAULT_RATE_LIMIT_LIST_WINDOW_MS,
           rateLimitSummaryMax: DEFAULT_RATE_LIMIT_SUMMARY_MAX,
           rateLimitSummaryWindowMs: DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS,
+          rateLimitUpdatesMax: DEFAULT_RATE_LIMIT_UPDATES_MAX,
+          rateLimitUpdatesWindowMs: DEFAULT_RATE_LIMIT_UPDATES_WINDOW_MS,
           readinessRetryAfterSeconds: DEFAULT_READINESS_RETRY_AFTER_SECONDS,
         });
       },
@@ -230,6 +236,18 @@ describe("loadConfig — default values for unset optional settings", () => {
     {
       name: "RATE_LIMIT_SUMMARY_WINDOW_MS",
       key: "rateLimitSummaryWindowMs",
+      documentedDefault: 60000,
+      validValue: 45000,
+    },
+    {
+      name: "RATE_LIMIT_UPDATES_MAX",
+      key: "rateLimitUpdatesMax",
+      documentedDefault: 10,
+      validValue: 20,
+    },
+    {
+      name: "RATE_LIMIT_UPDATES_WINDOW_MS",
+      key: "rateLimitUpdatesWindowMs",
       documentedDefault: 60000,
       validValue: 45000,
     },

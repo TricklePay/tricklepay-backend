@@ -8,12 +8,17 @@
 // This module implements separate rate limit buckets per route group, so a
 // client hammering /streams/summary does not exhaust its budget for cheaper
 // detail reads.
+//
+// Stream update subscriptions (GET /streams/:id/updates) get their own
+// "updates" group: each request is a long-lived connection attempt, so a
+// client reconnecting in a loop is throttled separately and cannot exhaust
+// the default bucket shared by every other route.
 
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { errorCodeForStatus } from "./error-redaction.js";
 import { sendError } from "./lib/response.js";
 
-export type RouteGroup = "detail" | "list" | "summary" | "default";
+export type RouteGroup = "detail" | "list" | "summary" | "updates" | "default";
 
 export interface RouteGroupLimits {
   max: number;
@@ -53,6 +58,8 @@ const LIST_PATHS = new Set([
   "/v1/tokens",
 ]);
 
+const STREAM_UPDATES_PATTERN = /^\/(?:v1\/)?streams\/\d+\/updates$/;
+
 const STREAM_DETAIL_PATTERN = /^\/(?:v1\/)?streams\/\d+(?:\/events|\/schedule)?$/;
 
 /**
@@ -64,6 +71,9 @@ export function classifyRoute(pathname: string): RouteGroup {
   }
   if (LIST_PATHS.has(pathname)) {
     return "list";
+  }
+  if (STREAM_UPDATES_PATTERN.test(pathname)) {
+    return "updates";
   }
   if (STREAM_DETAIL_PATTERN.test(pathname)) {
     return "detail";

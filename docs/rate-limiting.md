@@ -8,14 +8,15 @@ Rate limits are enforced per client IP address using a fixed-window algorithm. E
 
 ## Route Groups
 
-Requests are classified into four groups based on their path:
+Requests are classified into five groups based on their path:
 
 | Group | Description | Example Endpoints |
 |-------|-------------|-------------------|
 | **detail** | Single resource reads (cheap) | `GET /v1/streams/:id`, `GET /v1/streams/:id/events`, `GET /v1/streams/:id/schedule` |
 | **list** | Paginated list endpoints (moderate) | `GET /v1/streams`, `GET /v1/tokens` |
 | **summary** | Aggregation and summary endpoints (expensive) | `GET /v1/streams/summary`, `GET /v1/accounts/:address/summary` |
-| **default** | All other endpoints | `GET /v1/`, `GET /v1/status`, `GET /v1/streams/:id/updates`, `POST /admin/replay` |
+| **updates** | Stream update subscriptions (SSE connection attempts) | `GET /v1/streams/:id/updates` |
+| **default** | All other endpoints | `GET /v1/`, `GET /v1/status`, `POST /admin/replay` |
 
 ### What counts toward each group
 
@@ -27,14 +28,16 @@ The rules match [`classifyRoute`](../src/rate-limiter.ts):
 |-------|----------------------------|
 | **summary** | Any path containing `/summary` — for example `/streams/summary`, `/v1/streams/summary`, `/accounts/:address/summary`, and `/v1/accounts/:address/summary`. This check runs first, so a summary path always uses this bucket. |
 | **list** | Exactly `/streams`, `/v1/streams`, `/tokens`, or `/v1/tokens`. |
+| **updates** | `/(v1/)streams/<digits>/updates`. The id must be a decimal number. |
 | **detail** | `/(v1/)streams/<digits>`, optionally followed by `/events` or `/schedule`. The id must be a decimal number. |
-| **default** | Every other path, including `/streams/:id/updates` (SSE), `/status`, `/admin/replay`, and the index route. |
+| **default** | Every other path, including `/status`, `/admin/replay`, and the index route. |
 
 Two consequences worth noting:
 
-- **SSE subscriptions use the default bucket.** `GET /streams/:id/updates`
-  does not match the detail pattern, so opening many concurrent event streams
-  consumes the default group's budget.
+- **SSE subscriptions have their own bucket.** Every `GET /streams/:id/updates`
+  request is a connection attempt and is charged to the `updates` group, so a
+  client that reconnects in a loop is throttled on its own and does not
+  consume the default group's budget for ordinary requests.
 - **Every request that reaches a handler consumes a slot in its group.** The
   counter is incremented before the handler runs, so a later `400` or `404`
   still counts. Once a group is exhausted, further requests in that window are
@@ -52,6 +55,7 @@ The default rate limits per group (per IP, per window):
 | **detail** | 200 | 60 seconds | `RATE_LIMIT_DETAIL_MAX`, `RATE_LIMIT_DETAIL_WINDOW_MS` |
 | **list** | 50 | 60 seconds | `RATE_LIMIT_LIST_MAX`, `RATE_LIMIT_LIST_WINDOW_MS` |
 | **summary** | 20 | 60 seconds | `RATE_LIMIT_SUMMARY_MAX`, `RATE_LIMIT_SUMMARY_WINDOW_MS` |
+| **updates** | 10 | 60 seconds | `RATE_LIMIT_UPDATES_MAX`, `RATE_LIMIT_UPDATES_WINDOW_MS` |
 | **default** | 100 | 60 seconds | `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS` |
 
 ## Exempt Endpoints
@@ -83,6 +87,10 @@ RATE_LIMIT_LIST_WINDOW_MS=60000
 # Summary endpoints (expensive aggregations)
 RATE_LIMIT_SUMMARY_MAX=10
 RATE_LIMIT_SUMMARY_WINDOW_MS=60000
+
+# Stream update subscriptions (SSE connection attempts)
+RATE_LIMIT_UPDATES_MAX=5
+RATE_LIMIT_UPDATES_WINDOW_MS=60000
 
 # Default bucket (everything else)
 RATE_LIMIT_MAX=150
@@ -133,6 +141,7 @@ CORS, and the body's `group` field always names the same bucket.
 | **detail** | `detail` | `RATE_LIMIT_DETAIL_WINDOW_MS` |
 | **list** | `list` | `RATE_LIMIT_LIST_WINDOW_MS` |
 | **summary** | `summary` | `RATE_LIMIT_SUMMARY_WINDOW_MS` |
+| **updates** | `updates` | `RATE_LIMIT_UPDATES_WINDOW_MS` |
 | **default** | `default` | `RATE_LIMIT_WINDOW_MS` |
 
 Because each group has an independent window, a `429` on `summary` does not

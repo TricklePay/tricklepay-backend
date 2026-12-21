@@ -24,6 +24,8 @@ import {
   DEFAULT_RATE_LIMIT_LIST_WINDOW_MS,
   DEFAULT_RATE_LIMIT_SUMMARY_MAX,
   DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS,
+  DEFAULT_RATE_LIMIT_UPDATES_MAX,
+  DEFAULT_RATE_LIMIT_UPDATES_WINDOW_MS,
   DEFAULT_CONNECTION_TIMEOUT_MS,
   DEFAULT_KEEP_ALIVE_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
@@ -187,6 +189,10 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
       summary: {
         max: config?.rateLimitSummaryMax ?? DEFAULT_RATE_LIMIT_SUMMARY_MAX,
         windowMs: config?.rateLimitSummaryWindowMs ?? DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS,
+      },
+      updates: {
+        max: config?.rateLimitUpdatesMax ?? DEFAULT_RATE_LIMIT_UPDATES_MAX,
+        windowMs: config?.rateLimitUpdatesWindowMs ?? DEFAULT_RATE_LIMIT_UPDATES_WINDOW_MS,
       },
       default: {
         max: config?.rateLimitMax ?? DEFAULT_RATE_LIMIT_MAX,
