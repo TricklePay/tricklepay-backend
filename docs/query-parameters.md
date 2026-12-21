@@ -58,6 +58,34 @@ accidentally repeats a filter gets plausible-looking but wrong data.
   independent of how a proxy or client encoded the second occurrence.
 - It is cheap: one pass over the already-parsed keys, with no I/O.
 
+## Supported `GET /streams` Query Parameters
+
+| Parameter | Type | Description |
+|---|---|---|
+| `ids` | `string` | Comma-separated list of stream IDs to fetch |
+| `sender` | `string` | Filter by sender Stellar address |
+| `recipient` | `string` | Filter by recipient Stellar address |
+| `participant` | `string` | Filter where address is either sender or recipient |
+| `token` | `string` | Filter by token contract address |
+| `limit` | `string` | Page size limit |
+| `offset` | `string` | Offset for offset-based pagination |
+| `includeTotal` | `string` | Include total matching count in response |
+| `cancelled` | `string` | Filter by cancellation state |
+| `status` | `string` | Filter by stream status (`pending`, `streaming`, `completed`, `cancelled`) |
+| `cursor` | `string` | Opaque cursor for keyset pagination |
+| `minAmount` | `string` | Minimum deposit amount filter |
+| `maxAmount` | `string` | Maximum deposit amount filter |
+| `sort` | `string` | Sort field |
+| `sortDirection` | `string` | Sort direction (`asc` or `desc`) |
+| `fields` | `string` | Comma-separated projection of response fields |
+| `format` | `string` | Output format (`json` or `csv`) |
+| `reference` | `string` | Filter by stream reference string |
+| `createdAfterLedger` | `string` | Filter streams created after ledger sequence |
+| `createdBeforeLedger` | `string` | Filter streams created before ledger sequence |
+| `startsAfter` | `string` | Filter streams starting after timestamp |
+| `startsBefore` | `string` | Filter streams starting before timestamp |
+
+
 ## Trade-offs
 
 - **Breaking change** for any client that relied on last-wins. This is a
