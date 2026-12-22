@@ -142,3 +142,14 @@ model IndexerState {
   cursor      String?
   updatedAt   DateTime @updatedAt
 }
+
+// Distributed locks for background jobs running across multiple instances.
+// Each job type (e.g. "prune") gets one lock entry. A lock expires after a TTL
+// if the holder crashes without releasing it, allowing another instance to steal it.
+model JobLock {
+  // Name of the locked job (e.g., "prune"). Each instance holds at most one lock per name.
+  name      String   @id
+  // Timestamp after which another instance can acquire this lock. Used to detect crashes.
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
