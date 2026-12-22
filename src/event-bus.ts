@@ -24,23 +24,59 @@ function streamChannel(streamId: bigint): string {
   return `stream:${streamId.toString()}`;
 }
 
+export interface BusLogger {
+  warn(obj: { err: unknown; streamId?: string }, msg: string): void;
+}
+
 /**
  * Global event bus for stream updates.
  * The poller emits events here after successfully applying them,
  * and SSE endpoints subscribe to receive updates for specific streams.
  */
 export class StreamEventBus extends EventEmitter {
-  constructor(maxListeners = MAX_SSE_CONNECTIONS) {
+  private readonly log: BusLogger | undefined;
+
+  constructor(maxListeners = MAX_SSE_CONNECTIONS, log?: BusLogger) {
     super();
     this.setMaxListeners(maxListeners);
+    this.log = log;
   }
 
-  /** Emit a stream update after an event has been successfully applied. */
+  /**
+   * Emit a stream update after an event has been successfully applied.
+   * Each listener is called in its own try/catch so a throwing listener
+   * is isolated: it is caught and logged, and the remaining listeners
+   * (on both the stream channel and the wildcard channel) still run.
+   * This method never throws.
+   */
   emitStreamUpdate(update: StreamUpdateEvent): boolean {
     const channel = streamChannel(update.streamId);
-    const hadStreamListeners = this.emit(channel, update);
-    const hadGlobalListeners = this.emit(ALL_STREAMS_CHANNEL, update);
-    return hadStreamListeners || hadGlobalListeners;
+    const streamListeners = this.rawListeners(channel) as StreamUpdateHandler[];
+    const globalListeners = this.rawListeners(ALL_STREAMS_CHANNEL) as StreamUpdateHandler[];
+
+    for (const listener of streamListeners) {
+      try {
+        listener(update);
+      } catch (err) {
+        this.log?.warn(
+          { err, streamId: update.streamId.toString() },
+          "stream update listener threw — skipping",
+        );
+      }
+    }
+
+    for (const listener of globalListeners) {
+      try {
+        listener(update);
+      } catch (err) {
+        this.log?.warn(
+          { err, streamId: update.streamId.toString() },
+          "stream update wildcard listener threw — skipping",
+        );
+      }
+    }
+
+    return streamListeners.length > 0 || globalListeners.length > 0;
   }
 
   /** Subscribe to updates for a specific stream; returns an idempotent unsubscribe function. */

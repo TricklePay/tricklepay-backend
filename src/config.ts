@@ -78,6 +78,17 @@ function integer(name: string, fallback: number): number {
   return parsed;
 }
 
+// IPv6 clients are rate limited per network prefix (#886); 1-128 bits.
+export const DEFAULT_RATE_LIMIT_IPV6_PREFIX = 64;
+
+function ipv6PrefixSetting(): number {
+  const value = integer("RATE_LIMIT_IPV6_PREFIX", DEFAULT_RATE_LIMIT_IPV6_PREFIX);
+  if (value < 1 || value > 128) {
+    throw new Error("RATE_LIMIT_IPV6_PREFIX must be between 1 and 128");
+  }
+  return value;
+}
+
 // Rate limits and their windows must be positive; zero would either reject
 // every request or reset the window continuously.
 function positiveIntegerSetting(name: string, fallback: number): number {
@@ -157,6 +168,12 @@ export const DEFAULT_READINESS_RETRY_AFTER_SECONDS = 5;
 // responses are left alone, since the encoding overhead would outweigh the
 // saving. Used by server.ts when registering @fastify/compress.
 export const DEFAULT_COMPRESSION_THRESHOLD_BYTES = 1024;
+
+// Default pruning job interval in milliseconds. 0 means disabled (off by default).
+export const DEFAULT_PRUNE_INTERVAL_MS = 0;
+
+// Default retention age for the pruning job. Applies only if pruneIntervalMs > 0.
+export const DEFAULT_PRUNE_RETENTION_AGE = "30d";
 
 function positiveInteger(name: string, fallback: number, min: number): number {
   const raw = process.env[name];
@@ -321,6 +338,8 @@ export interface Config {
   readonly rateLimitSummaryWindowMs?: number;
   readonly readyMaxStalenessMs: number;
   readonly rateLimitAllowlist: readonly string[];
+  // Leading bits of an IPv6 client address that form its rate-limit key (#886).
+  readonly rateLimitIpv6Prefix?: number;
   readonly maxTrackedRateLimitClients?: number;
   readonly readinessRetryAfterSeconds: number;
   // Optional bearer token for the metrics endpoint. When set, /metrics requires
@@ -332,6 +351,11 @@ export interface Config {
   // Whether to serve the interactive Swagger UI at /docs. When false, only
   // /docs/json and /docs/yaml are available. Default: true.
   readonly enableDocsUi: boolean;
+  // In-process pruning interval in milliseconds. 0 disables pruning. Default: 0 (disabled).
+  readonly pruneIntervalMs: number;
+  // Retention age for the in-process pruning job, e.g. "30d", "24h", "60" (defaults to days).
+  // Only used if pruneIntervalMs > 0.
+  readonly pruneRetentionAge: string;
 }
 
 export function loadConfig(): Config {
@@ -453,12 +477,16 @@ export function loadConfig(): Config {
     readyMaxStalenessMs: integer("READY_MAX_STALENESS_MS", DEFAULT_READY_MAX_STALENESS_MS),
     // Addresses that bypass the rate limiter entirely (#allowlist).
     rateLimitAllowlist: parseAllowlist(process.env.RATE_LIMIT_ALLOWLIST),
+    rateLimitIpv6Prefix: ipv6PrefixSetting(),
     readinessRetryAfterSeconds,
     // An empty value means "no token", preserving the unauthenticated default.
     metricsToken: process.env.METRICS_TOKEN?.trim() || undefined,
     adminToken: adminTokenSetting(),
     // The UI is on by default; ENABLE_DOCS_UI=false serves only the spec.
     enableDocsUi: boolean("ENABLE_DOCS_UI", true),
+    // Prune job settings. 0 means disabled; a positive value enables the job.
+    pruneIntervalMs: integer("PRUNE_INTERVAL_MS", DEFAULT_PRUNE_INTERVAL_MS),
+    pruneRetentionAge: optional("PRUNE_RETENTION_AGE", DEFAULT_PRUNE_RETENTION_AGE),
   };
 }
 
@@ -551,6 +579,7 @@ export function describeConfig(config: Config): LoggedConfig {
     rateLimitSummaryWindowMs: config.rateLimitSummaryWindowMs,
     readyMaxStalenessMs: config.readyMaxStalenessMs,
     rateLimitAllowlist: config.rateLimitAllowlist,
+    rateLimitIpv6Prefix: config.rateLimitIpv6Prefix,
     maxTrackedRateLimitClients: config.maxTrackedRateLimitClients,
     // Never log the secret itself, only whether one is configured.
     metricsToken: config.metricsToken ? "[redacted]" : undefined,

@@ -5,6 +5,7 @@ import { describeConfig, loadConfig, validateStartLedger } from "./config.js";
 import { disconnect } from "./db.js";
 
 import { Poller } from "./indexer/poller.js";
+import { PruneJob } from "./indexer/prune-job.js";
 
 import { logger } from "./logger.js";
 
@@ -67,15 +68,26 @@ async function main(): Promise<void> {
   await app.register(metricsRoutes, { token: config.metricsToken });
   await app.register(adminRoutes(config));
 
+  // Start the in-process pruning job if enabled
+  let pruneJob: PruneJob | null = null;
+  if (config.pruneIntervalMs > 0) {
+    pruneJob = new PruneJob({
+      intervalMs: config.pruneIntervalMs,
+      retentionAge: config.pruneRetentionAge,
+      logger,
+    });
+    pruneJob.start();
+  }
+
   // Transient errors after the startup check are retried in the background.
   poller.start().catch((err) => {
     logger.error({ err }, "indexer stopped");
     process.exit(1);
   });
 
-  // Graceful shutdown order (poller -> HTTP server -> database) is documented
+  // Graceful shutdown order (prune job -> poller -> HTTP server -> database) is documented
   // and unit-tested in ./shutdown.ts.
-  const shutdown = createShutdown({ poller, app, disconnect, logger });
+  const shutdown = createShutdown({ pruneJob, poller, app, disconnect, logger });
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
 

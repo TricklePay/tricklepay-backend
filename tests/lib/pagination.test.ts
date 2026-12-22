@@ -17,18 +17,24 @@ describe("parsePagination", () => {
     });
   });
 
-  it("caps the limit at 100 but not below it", () => {
+  it("accepts the minimum limit of 1", () => {
+    expect(parsePagination({ limit: "1" }).limit).toBe(1);
+  });
+
+  it("caps the limit at 100", () => {
     expect(parsePagination({ limit: "100" }).limit).toBe(100);
     expect(parsePagination({ limit: "101" }).limit).toBe(100);
     expect(parsePagination({ limit: "100000" }).limit).toBe(100);
     expect(parsePagination({ limit: "99" }).limit).toBe(99);
   });
 
-  it("accepts a zero limit and a zero offset", () => {
-    expect(parsePagination({ limit: "0", offset: "0" })).toEqual({
-      limit: 0,
-      offset: 0,
-    });
+  it("rejects a zero limit with PaginationValidationError", () => {
+    expect(() => parsePagination({ limit: "0" })).toThrow(PaginationValidationError);
+    expect(() => parsePagination({ limit: "0" })).toThrow("invalid limit");
+  });
+
+  it("accepts a zero offset", () => {
+    expect(parsePagination({ offset: "0" }).offset).toBe(0);
   });
 
   it("does not cap the offset", () => {

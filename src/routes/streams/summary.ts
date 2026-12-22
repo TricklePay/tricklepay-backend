@@ -3,7 +3,7 @@
 import type { FastifyInstance } from "fastify";
 
 import { nowSeconds } from "../../lib/time.js";
-import { aggregateStreams, statusWhere } from "../../repositories/streams.js";
+import { aggregateStreams, aggregateStreamsByToken, statusWhere } from "../../repositories/streams.js";
 import {
   RATE_LIMITED_RESPONSE_SCHEMA_ID,
   SERVER_ERROR_RESPONSE_SCHEMA_ID,
@@ -14,7 +14,16 @@ type StreamStatus = "pending" | "streaming" | "completed" | "cancelled";
 
 const SUMMARY_STATUSES = ["pending", "streaming", "completed", "cancelled"] as const;
 
-type SummaryEntry = { count: number; totalAmount: string; withdrawn: string };
+// Per-token breakdown: { [token]: { count, totalAmount, withdrawn } }
+type TokenSummary = Record<string, { count: number; totalAmount: string; withdrawn: string }>;
+
+// Status summary can include per-token breakdown
+type SummaryEntry = { 
+  count: number; 
+  totalAmount: string; 
+  withdrawn: string;
+  byToken?: TokenSummary;
+};
 type SummaryPayload = Record<StreamStatus, SummaryEntry>;
 
 export function registerStreamSummaryRoute(app: FastifyInstance, summaryCacheTtlMs: number): void {
@@ -69,13 +78,27 @@ export function registerStreamSummaryRoute(app: FastifyInstance, summaryCacheTtl
         const now = nowSeconds();
         const entries = await Promise.all(
           SUMMARY_STATUSES.map(async (status) => {
-            const aggregate = await aggregateStreams(statusWhere(status, now));
+            const where = statusWhere(status, now);
+            const aggregate = await aggregateStreams(where);
+            const byToken = await aggregateStreamsByToken(where);
+            
+            // Convert per-token data to the response format
+            const tokenSummary: TokenSummary = {};
+            for (const [token, data] of Object.entries(byToken)) {
+              tokenSummary[token] = {
+                count: data.count,
+                totalAmount: data.totalAmount.toString(),
+                withdrawn: data.withdrawn.toString(),
+              };
+            }
+            
             return [
               status,
               {
                 count: aggregate.count,
                 totalAmount: aggregate.totalAmount.toString(),
                 withdrawn: aggregate.withdrawn.toString(),
+                byToken: tokenSummary,
               },
             ] as const;
           }),

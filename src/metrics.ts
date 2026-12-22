@@ -385,3 +385,13 @@ export const httpRequestsTotal = new Counter(
   "Total HTTP requests handled.",
   ["method", "route", "status"],
 );
+
+// ---------------------------------------------------------------------------
+
+// Maintenance ---------------------------------------------------------------
+
+/** Total rows deleted by the in-process prune job. */
+export const prunedRowsCount = new Counter(
+  "tricklepay_prune_rows_deleted",
+  "Total rows deleted by the in-process prune job.",
+);

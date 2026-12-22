@@ -101,16 +101,23 @@ export class Poller {
   // Success count on current server before rotating back to primary
   private successCountBeforeBackoff = 0;
   private readonly successCountToRotateBack = 10;
+  // Resolves the in-flight backoff sleep immediately when stop() is called,
+  // so the loop exits without waiting out the full delay.
+  private cancelBackoff: (() => void) | undefined;
   private readonly log: Logger;
+  // Injectable random source so tests can produce deterministic delays.
+  private readonly random: () => number;
 
   constructor(
     private readonly server: rpc.Server,
     private readonly config: Config,
     logger: Logger,
+    random: () => number = Math.random,
   ) {
     this.log = logger.child({ module: "indexer" });
     this.rpcServers = createRpcServers(config);
     indexerActiveRpcEndpoint.set(0);
+    this.random = random;
   }
 
   // Whether the indexer has made progress. The readiness endpoint uses this to
@@ -150,7 +157,7 @@ export class Poller {
         const delay = this.backoffDelay();
         this.nextPollAtMs = Date.now() + delay;
         indexerNextPollAt.set(Math.floor(this.nextPollAtMs / 1000));
-        await sleep(delay);
+        await this.sleep(delay);
         this.nextPollAtMs = 0;
         indexerNextPollAt.set(0);
       }
@@ -184,7 +191,7 @@ export class Poller {
       const delay = this.backoffDelay();
       this.nextPollAtMs = Date.now() + delay;
       indexerNextPollAt.set(Math.floor(this.nextPollAtMs / 1000));
-      await sleep(delay);
+      await this.sleep(delay);
       // After waking, clear the next-poll timestamp so it is only set during
       // active backoff rather than lingering after the poll fires.
       this.nextPollAtMs = 0;
@@ -194,13 +201,21 @@ export class Poller {
 
   // Milliseconds to wait before the next poll, given how many failures have
   // happened in a row. Zero failures means the normal interval; each further
-  // failure doubles it, capped at maxBackoffMs.
+  // failure doubles the base, capped at maxBackoffMs. A random factor in the
+  // range [0.75, 1.25) is then applied so instances that fail together do not
+  // retry in lock-step against the same RPC endpoint.
   private backoffDelay(): number {
-    if (this.consecutiveFailures <= 0) return this.config.pollIntervalMs;
-    return Math.min(
-      this.config.pollIntervalMs * 2 ** this.consecutiveFailures,
-      this.config.maxBackoffMs,
-    );
+    const base = this.consecutiveFailures <= 0
+      ? this.config.pollIntervalMs
+      : Math.min(
+          this.config.pollIntervalMs * 2 ** this.consecutiveFailures,
+          this.config.maxBackoffMs,
+        );
+    // Jitter: uniform ±25 % of the base delay, so the actual delay is in
+    // [0.75 × base, 1.25 × base). The result is clamped to the ceiling so
+    // the jitter upswing never exceeds maxBackoffMs.
+    const jitter = base * 0.5 * (this.random() - 0.5);
+    return Math.min(Math.round(base + jitter), this.config.maxBackoffMs);
   }
 
   // Tracks an RPC failure and rotates to fallback endpoint if threshold reached.
@@ -245,6 +260,7 @@ export class Poller {
 
   stop(): void {
     this.running = false;
+    this.cancelBackoff?.();
   }
 
   // Picks where to begin: a saved cursor takes precedence, then a configured
@@ -512,8 +528,21 @@ export class Poller {
       );
     }
   }
-}
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  // Waits for the given number of milliseconds, but resolves early if stop()
+  // is called during the wait. When stop() fires cancelBackoff, the timer is
+  // cleared immediately so no handle is left pending after the loop exits.
+  private sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const id = setTimeout(() => {
+        this.cancelBackoff = undefined;
+        resolve();
+      }, ms);
+      this.cancelBackoff = () => {
+        clearTimeout(id);
+        this.cancelBackoff = undefined;
+        resolve();
+      };
+    });
+  }
 }
