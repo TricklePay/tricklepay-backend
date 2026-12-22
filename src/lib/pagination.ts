@@ -38,6 +38,9 @@ export function parseLimit(raw: unknown): number {
   if (val === null) {
     throw new PaginationValidationError("limit");
   }
+  if (val < MIN_LIMIT) {
+    throw new PaginationValidationError("limit");
+  }
   return Math.min(val, MAX_LIMIT);
 }
 

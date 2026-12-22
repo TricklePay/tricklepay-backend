@@ -88,6 +88,9 @@ export class Poller {
   // is logged when the lag crosses the threshold rather than on every page, so
   // a long backfill or a stall produces one line instead of one per tick.
   private lagWarned = false;
+  // Resolves the in-flight backoff sleep immediately when stop() is called,
+  // so the loop exits without waiting out the full delay.
+  private cancelBackoff: (() => void) | undefined;
   private readonly log: Logger;
   // Injectable random source so tests can produce deterministic delays.
   private readonly random: () => number;
@@ -139,7 +142,7 @@ export class Poller {
         const delay = this.backoffDelay();
         this.nextPollAtMs = Date.now() + delay;
         indexerNextPollAt.set(Math.floor(this.nextPollAtMs / 1000));
-        await sleep(delay);
+        await this.sleep(delay);
         this.nextPollAtMs = 0;
         indexerNextPollAt.set(0);
       }
@@ -173,7 +176,7 @@ export class Poller {
       const delay = this.backoffDelay();
       this.nextPollAtMs = Date.now() + delay;
       indexerNextPollAt.set(Math.floor(this.nextPollAtMs / 1000));
-      await sleep(delay);
+      await this.sleep(delay);
       // After waking, clear the next-poll timestamp so it is only set during
       // active backoff rather than lingering after the poll fires.
       this.nextPollAtMs = 0;
@@ -202,6 +205,7 @@ export class Poller {
 
   stop(): void {
     this.running = false;
+    this.cancelBackoff?.();
   }
 
   // Picks where to begin: a saved cursor takes precedence, then a configured
@@ -464,8 +468,21 @@ export class Poller {
       );
     }
   }
-}
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  // Waits for the given number of milliseconds, but resolves early if stop()
+  // is called during the wait. When stop() fires cancelBackoff, the timer is
+  // cleared immediately so no handle is left pending after the loop exits.
+  private sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const id = setTimeout(() => {
+        this.cancelBackoff = undefined;
+        resolve();
+      }, ms);
+      this.cancelBackoff = () => {
+        clearTimeout(id);
+        this.cancelBackoff = undefined;
+        resolve();
+      };
+    });
+  }
 }
