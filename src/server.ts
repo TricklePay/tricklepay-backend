@@ -294,6 +294,7 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
       "Retry-After",
       "X-Request-Id",
       "Link",
+      "X-Total-Count",
       "X-Indexer-Lag-Ledgers",
       "X-Data-Stale",
       "X-Next-Cursor",

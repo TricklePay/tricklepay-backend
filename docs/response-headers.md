@@ -16,13 +16,13 @@ read back out of `src/routes/*.ts`, `src/health-routes.ts`,
 | `GET /health` | — | — | — | — |
 | `GET /ready` | — | — | — | — |
 | `GET /status` | `no-store` | — | — | Yes (always 200; see below) |
-| `GET /streams` | `public, max-age=30` | `W/"<sha256 of body>"` | — | Yes — a 400 carries neither |
+| `GET /streams` | `public, max-age=30` | `W/"<sha256 of body>"` | `Link` for next/previous pages; `X-Total-Count` when `includeTotal=true` | Yes — a 400 carries neither |
 | `GET /streams/summary` | `public, max-age=N` (variable, see below) | — | — | Always 200 |
 | `GET /streams/:id` (also `HEAD`) | `public, max-age=30` | `"<updatedLedger>"`, or `"<updatedLedger>-<at>"` with `?at=` | — | Yes — 400/404 carry neither |
 | `GET /streams/:id/events` | `public, max-age=30` | — | — | Yes — 400/404 carry neither |
 | `GET /streams/:id/schedule` | `public, max-age=30` | `"<updatedLedger>-schedule-<points>"` | — | Yes — 400/404 carry neither |
 | `GET /accounts/:address/summary` | `public, max-age=30` | — | — | Yes — 400 carries neither |
-| `GET /tokens` | `public, max-age=30` | `W/"<sha256 of body>"` | — | Always 200 |
+| `GET /tokens` | `public, max-age=N` (variable, set by `TOKEN_LIST_CACHE_TTL_MS`) | `W/"<sha256 of body>"` | — | Always 200 |
 | `GET /metrics` | — | — | `Content-Type: text/plain; version=0.0.4; charset=utf-8` | — |
 | Any route, `429` (rate limited) | — | — | `Retry-After: <seconds>` | — |
 | Any unmatched route, `404` | — | — | — | — |

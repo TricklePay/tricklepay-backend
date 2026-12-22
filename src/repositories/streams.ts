@@ -722,11 +722,24 @@ export interface TokenSummary {
 // Groups streams by token and returns the distinct tokens with stream count
 // and total streamed amount, including completed and cancelled streams. The
 // sums run in Postgres over decimal columns so amounts stay exact.
-export async function listTokens(): Promise<TokenSummary[]> {
+export interface TokenFilter {
+  sender?: string;
+  recipient?: string;
+}
+
+export async function listTokens(filter: TokenFilter = {}): Promise<TokenSummary[]> {
   return measureRepositoryCall("listTokens", async () => {
   const groups = await withQueryTimeout(
     prisma.stream.groupBy({
       by: ["token"],
+      ...(filter.sender === undefined && filter.recipient === undefined
+        ? {}
+        : {
+            where: {
+              ...(filter.sender === undefined ? {} : { sender: filter.sender }),
+              ...(filter.recipient === undefined ? {} : { recipient: filter.recipient }),
+            },
+          }),
       _count: { streamId: true },
       _sum: { totalAmount: true },
       orderBy: { token: "asc" },

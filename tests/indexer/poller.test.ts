@@ -82,6 +82,7 @@ const config: Config = {
   trustedProxies: [],
   rateLimitAllowlist: [],
   summaryCacheTtlMs: 2000,
+  tokenListCacheTtlMs: 2000,
   readinessRetryAfterSeconds: 5,
   readyMaxStalenessMs: 0,
   enableDocsUi: true,

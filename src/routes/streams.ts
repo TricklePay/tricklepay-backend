@@ -5,7 +5,10 @@
 
 import type { FastifyInstance } from "fastify";
 
-import { DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS } from "../config.js";
+import {
+  DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS,
+  DEFAULT_TOKEN_LIST_CACHE_TTL_MS,
+} from "../config.js";
 import {
   ACCOUNT_STREAM_SUMMARY_SCHEMA_ID,
   ACCOUNT_SUMMARY_RESPONSE_SCHEMA_ID,
@@ -47,6 +50,7 @@ import { registerTokensRoute } from "./streams/tokens.js";
 
 export type StreamRoutesOptions = {
   summaryCacheTtlMs?: number;
+  tokenListCacheTtlMs?: number;
 };
 
 export async function streamRoutes(
@@ -54,6 +58,8 @@ export async function streamRoutes(
   opts: StreamRoutesOptions = {},
 ): Promise<void> {
   const summaryCacheTtlMs = opts.summaryCacheTtlMs ?? DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS;
+  const tokenListCacheTtlMs =
+    opts.tokenListCacheTtlMs ?? DEFAULT_TOKEN_LIST_CACHE_TTL_MS;
 
   // Ensure the shared schemas are available whether this plugin is registered
   // on a full server (which calls addSchema centrally) or a bare Fastify
@@ -92,7 +98,7 @@ export async function streamRoutes(
 
   registerListStreamsRoute(app);
   registerStreamSummaryRoute(app, summaryCacheTtlMs);
-  registerTokensRoute(app);
+  registerTokensRoute(app, tokenListCacheTtlMs);
   registerStreamEventsRoute(app);
   registerStreamDetailRoute(app);
   registerStreamScheduleRoute(app);
