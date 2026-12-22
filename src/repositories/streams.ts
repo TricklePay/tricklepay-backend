@@ -109,6 +109,9 @@ export interface StreamFilter {
   createdBeforeLedger?: number;
   startsAfter?: bigint;
   startsBefore?: bigint;
+  // Strict bounds on endTime, in Unix seconds (#915).
+  endsAfter?: bigint;
+  endsBefore?: bigint;
   reference?: Uint8Array;
   sortKey?: SortKey;
   sortDirection?: SortDirection;
@@ -528,6 +531,21 @@ function whereFromFilter(filter: StreamFilter, now?: bigint): Prisma.StreamWhere
       ...(filter.startsAfter === undefined ? {} : { gt: filter.startsAfter }),
       ...(filter.startsBefore === undefined ? {} : { lt: filter.startsBefore }),
     };
+  }
+
+  // The end-time range goes into AND so the status predicates assigned below,
+  // which also constrain endTime, add to it instead of replacing it (#915).
+  if (filter.endsAfter !== undefined || filter.endsBefore !== undefined) {
+    const existing = where.AND === undefined ? [] : Array.isArray(where.AND) ? where.AND : [where.AND];
+    where.AND = [
+      ...existing,
+      {
+        endTime: {
+          ...(filter.endsAfter === undefined ? {} : { gt: filter.endsAfter }),
+          ...(filter.endsBefore === undefined ? {} : { lt: filter.endsBefore }),
+        },
+      },
+    ];
   }
 
   // Apply status filter using the same predicates as the summary endpoint

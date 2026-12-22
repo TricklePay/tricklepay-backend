@@ -15,7 +15,8 @@ The sequence is strictly ordered in [`src/index.ts`](../src/index.ts) to guarant
 1. poller.stop()          ───► Stop polling loop; finish active page & persist cursor
        │
        ▼
-2. await app.close()      ───► Stop accepting new HTTP requests; drain in-flight requests
+2. await app.close()      ───► a. preClose: end every open event stream (SSE) at once
+       │                         b. Stop accepting new HTTP requests; drain in-flight requests
        │
        ▼
 3. await disconnect()     ───► Drain and close Prisma database connection pool
@@ -47,8 +48,52 @@ The sequence is strictly ordered in [`src/index.ts`](../src/index.ts) to guarant
 
 ---
 
+## Open Event Streams
+
+`GET /streams/:id/updates` (and its `/v1` form) answers with a
+`text/event-stream` response that stays open while the client watches the
+stream; see [Stream Updates (Server-Sent Events)](stream-updates.md). Unlike
+every other request it never finishes by itself, so shutdown ends it
+explicitly.
+
+**When:** at the very start of step 2. `app.close()` first runs the `preClose`
+hook registered by the stream updates routes, before Fastify calls
+`server.close()`. The poller has already stopped (step 1), so no new update can
+be published to a stream that is about to close, and the database is still open
+(step 3 has not started).
+
+**How:** every open event-stream response is ended (the chunked response is
+finished, so the client sees a clean end of stream rather than a reset) and its
+keep-alive socket is closed. Streams that already ended but still hold an idle
+keep-alive socket have that socket closed too. There is no grace period: a
+stream is ended as soon as shutdown begins.
+
+**Why at that point:**
+
+- Fastify's `server.close()` waits for every open connection. An event stream
+  would hold it until the idle timeout below, delaying shutdown by up to five
+  minutes and likely past the orchestrator's kill deadline (Kubernetes sends
+  `SIGKILL` 30 seconds after `SIGTERM` by default).
+- Ending the streams before the listener closes lets the rest of step 2 drain
+  only ordinary requests, which are bounded by `REQUEST_TIMEOUT_MS`.
+- Clients get an ordinary end of stream, so `EventSource` reconnects on its own
+  and a load balancer sends it to a healthy instance.
+
+**Timeouts that apply to an event stream:**
+
+| Situation | When the connection is dropped |
+|-----------|--------------------------------|
+| Shutdown | Immediately, in the `preClose` hook. |
+| No update event for a while | After 5 minutes without an update (`DEFAULT_SSE_TIMEOUT_MS`); each update resets the timer, heartbeats do not. |
+| Dead or unwritable client | On the first failed heartbeat; heartbeats are sent every 30 seconds (`DEFAULT_SSE_HEARTBEAT_INTERVAL_MS`). |
+
+Outside of shutdown, the [Limits and lifecycle](stream-updates.md#limits-and-lifecycle)
+section of the SSE documentation describes connection limits and these timers in
+full.
+
 ## Behavior for In-Flight Requests
 
 When a shutdown signal arrives:
-1. **Existing In-Flight Requests**: Continue processing uninterrupted. Handlers read from the database, compute vesting views, and return their HTTP response headers/body before Fastify terminates the connection.
-2. **New Incoming Requests**: Rejected at the TCP socket layer as the listener stops accepting connections, allowing reverse proxies (e.g. Nginx, Kubernetes ingress) to failover or retry against healthy sibling instances.
+1. **Open Event Streams**: Ended immediately, as described in [Open Event Streams](#open-event-streams).
+2. **Existing In-Flight Requests**: Continue processing uninterrupted. Handlers read from the database, compute vesting views, and return their HTTP response headers/body before Fastify terminates the connection.
+3. **New Incoming Requests**: Rejected at the TCP socket layer as the listener stops accepting connections, allowing reverse proxies (e.g. Nginx, Kubernetes ingress) to failover or retry against healthy sibling instances.
