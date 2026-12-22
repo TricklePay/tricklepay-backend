@@ -782,9 +782,7 @@ curl -s http://localhost:3000/tokens | jq
   {
     "token": "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
     "count": 12,
-    "totalStreamed": "1000000000000000",
-    "totalAmount": "1000000000000000",
-    "total": "1000000000000000"
+    "totalStreamed": "1000000000000000"
   }
 ]
 ```

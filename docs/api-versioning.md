@@ -33,6 +33,10 @@ The TricklePay API is a contract between the backend service, the web client (`t
 - **Current API Status**: All `/v1/*` endpoints represent the **stable v1 API**. The unversioned endpoints are maintained for backwards compatibility during the transition period.
 - **Specification**: The authoritative API specification is served live via OpenAPI 3.0 at `/docs`, `/docs/json`, and `/docs/yaml`.
 
+### Address Case Handling
+
+The API intentionally accepts lowercase and mixed-case Stellar account (`G...`) and contract (`C...`) addresses and normalizes them to uppercase before matching. This lenient behavior is retained for client compatibility. Muxed (`M...`) addresses are rejected because the stream contract does not accept them as sender, recipient, or token issuer values.
+
 ---
 
 ## What Counts as a Breaking Change
@@ -81,6 +85,10 @@ When a breaking change is deemed necessary:
 
 3. **Changelog Documentation**:
    - Every release includes a detailed list of additions, changes, fixes, and migration guides in `CHANGELOG.md`.
+
+### Token Total Aliases
+
+For `GET /v1/tokens`, `totalStreamed` is the canonical field. The `totalAmount` and `total` aliases are deprecated and will be removed on **2027-06-01**. Clients should migrate to `totalStreamed` before that date.
 
 ---
 
