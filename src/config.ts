@@ -312,6 +312,7 @@ export interface Config {
   readonly network: string;
   readonly networkPassphrase: string;
   readonly rpcUrl: string;
+  readonly fallbackRpcUrls: readonly string[];
   readonly contractId: string;
   readonly pollIntervalMs: number;
   readonly startLedger: number;
@@ -367,6 +368,19 @@ export function loadConfig(): Config {
   const rpcUrl = optional("SOROBAN_RPC_URL", DEFAULT_RPC_URLS[network]);
   validateRpcUrl(rpcUrl);
 
+  // Parse fallback RPC URLs: comma or space-separated list.
+  const fallbackRpcUrlsRaw = process.env.SOROBAN_RPC_FALLBACK_URLS?.trim() || "";
+  const fallbackRpcUrls = fallbackRpcUrlsRaw
+    ? fallbackRpcUrlsRaw
+        .split(/[,\s]+/)
+        .map((url) => url.trim())
+        .filter((url) => url.length > 0)
+    : [];
+  // Validate each fallback URL.
+  for (const fallbackUrl of fallbackRpcUrls) {
+    validateRpcUrl(fallbackUrl);
+  }
+
   const contractId = required("STREAM_CONTRACT_ID");
   validateContractId(contractId);
 
@@ -406,6 +420,7 @@ export function loadConfig(): Config {
     network,
     networkPassphrase,
     rpcUrl,
+    fallbackRpcUrls: fallbackRpcUrls,
     contractId,
     pollIntervalMs: positiveInteger("INDEXER_POLL_INTERVAL_MS", 5000, MIN_POLL_INTERVAL_MS),
     startLedger: integer("INDEXER_START_LEDGER", 0),
@@ -541,6 +556,7 @@ export function describeConfig(config: Config): LoggedConfig {
     network: config.network,
     networkPassphrase: config.networkPassphrase,
     rpcUrl: config.rpcUrl,
+    fallbackRpcUrls: config.fallbackRpcUrls,
     contractId: config.contractId,
     pollIntervalMs: config.pollIntervalMs,
     startLedger: config.startLedger,
