@@ -51,6 +51,7 @@ model Stream {
   @@index([reference])
   @@index([createdLedger, streamId(sort: Desc)])
   @@index([startTime, streamId(sort: Desc)])
+  @@index([endTime, streamId(sort: Desc)])
 }
 
 // Append-only audit log of all decoded contract events (created, withdrawn, cancelled)
