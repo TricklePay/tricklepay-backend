@@ -71,7 +71,7 @@ describe("GET /streams CSV output (#829)", () => {
     const lines = res.body.split("\r\n");
     expect(lines).toHaveLength(2);
     expect(lines[0]).toBe(
-      "id,sender,recipient,token,totalAmount,withdrawn,vested,withdrawable,locked,startTime,endTime,cliffTime,cancelled,cancelledAt,progress,status",
+      "id,sender,recipient,token,totalAmount,withdrawn,vested,withdrawable,locked,startTime,endTime,cliffTime,cancelled,cancelledAt,progress,status,updatedLedger,chainCreatedAt,reference",
     );
     expect(lines[1]).toContain("170141183460469231731687303715884105727");
   });

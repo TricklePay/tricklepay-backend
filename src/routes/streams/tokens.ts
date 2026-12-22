@@ -2,6 +2,7 @@
 
 import type { FastifyInstance } from "fastify";
 
+import { ifNoneMatchMatches, weakEtagFromBody } from "../../lib/etag.js";
 import { listTokens } from "../../repositories/streams.js";
 import { normalizeAddress } from "../../lib/address.js";
 import { streamEventBus } from "../../event-bus.js";
@@ -55,6 +56,7 @@ export function registerTokensRoute(app: FastifyInstance, tokenCacheTtlMs: numbe
         },
         response: {
           200: { $ref: TOKEN_LIST_RESPONSE_SCHEMA_ID },
+          304: { type: "null" },
           429: { $ref: RATE_LIMITED_RESPONSE_SCHEMA_ID },
           500: { $ref: SERVER_ERROR_RESPONSE_SCHEMA_ID },
         },
@@ -76,6 +78,16 @@ export function registerTokensRoute(app: FastifyInstance, tokenCacheTtlMs: numbe
         filter[field] = normalized;
       }
 
+      // Same weak ETag and conditional handling for cached and fresh responses.
+      const respond = (payload: Awaited<ReturnType<typeof listTokens>>) => {
+        const etag = weakEtagFromBody(payload);
+        reply.header("ETag", etag);
+        if (ifNoneMatchMatches(request.headers["if-none-match"], etag)) {
+          return reply.code(304).send();
+        }
+        return payload;
+      };
+
       const key = JSON.stringify(filter);
       const now = Date.now();
       if (tokenCacheTtlMs > 0 && cached?.key === key) {
@@ -84,7 +96,7 @@ export function registerTokensRoute(app: FastifyInstance, tokenCacheTtlMs: numbe
           tokenListCacheRequests.inc({ result: "hit" });
           const maxAgeSeconds = Math.floor((tokenCacheTtlMs - ageMs) / 1000);
           reply.header("Cache-Control", `public, max-age=${maxAgeSeconds}`);
-          return cached.payload;
+          return respond(cached.payload);
         }
       }
 
@@ -106,7 +118,7 @@ export function registerTokensRoute(app: FastifyInstance, tokenCacheTtlMs: numbe
             ? `public, max-age=${Math.floor(tokenCacheTtlMs / 1000)}`
             : "public, max-age=30",
         );
-        return tokens;
+        return respond(tokens);
       } finally {
         if (inFlight === currentPromise) {
           inFlight = null;

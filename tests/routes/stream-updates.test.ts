@@ -20,6 +20,7 @@ const { getActiveSseConnectionCount, streamUpdateRoutes } = await import(
   "../../src/routes/stream-updates.js"
 );
 const { buildServer } = await import("../../src/server.js");
+const { createShutdown } = await import("../../src/shutdown.js");
 
 const STREAM_ID = 42n;
 const apps: FastifyInstance[] = [];
@@ -470,6 +471,44 @@ describe("GET /streams/:id/updates", () => {
     expect(Date.now() - started).toBeLessThan(2000);
 
     // The response stream ends instead of waiting for the five-minute timeout.
+    await readToEnd(reader, 2000);
+    expect(getActiveSseConnectionCount()).toBe(0);
+    controller.abort();
+  });
+
+  it("completes shutdown while an event stream is open", async () => {
+    const baseUrl = await startServer({ heartbeatIntervalMs: 5000, timeoutMs: 60_000 });
+    mocks.getStream.mockResolvedValue(makeStream());
+
+    const { response, controller } = await openSse(baseUrl);
+    const reader = response.body!.getReader();
+    await readUntil(reader, ": connected");
+    expect(getActiveSseConnectionCount()).toBe(1);
+
+    const app = apps[apps.length - 1];
+    // Shut down explicitly here; remove it so afterEach does not close it twice.
+    apps.splice(apps.indexOf(app), 1);
+    const exit = vi.fn();
+    const disconnect = vi.fn(async () => {});
+    const shutdown = createShutdown({
+      poller: { stop: vi.fn() },
+      app,
+      disconnect,
+      logger: { info: vi.fn() },
+      exit,
+    });
+
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      shutdown("SIGTERM"),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("shutdown did not complete")), 2000);
+      }),
+    ]).finally(() => clearTimeout(timer));
+
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(0);
+    // The client sees the connection end, and the counter returns to zero.
     await readToEnd(reader, 2000);
     expect(getActiveSseConnectionCount()).toBe(0);
     controller.abort();

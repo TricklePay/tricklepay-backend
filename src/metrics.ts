@@ -284,7 +284,19 @@ export const pagesFetched = new Counter(
 export const rpcErrors = new Counter(
   "tricklepay_rpc_errors",
   "Total Soroban RPC calls that resulted in an error.",
-  ["operation"],
+  ["operation", "endpoint"],
+);
+
+/** Index of the currently active RPC endpoint (0=primary, 1+=fallback). */
+export const indexerActiveRpcEndpoint = new Gauge(
+  "tricklepay_indexer_active_rpc_endpoint",
+  "Index of the currently active RPC endpoint (0=primary, 1+=fallback).",
+);
+
+/** Total switchovers to a fallback RPC endpoint due to repeated failures. */
+export const indexerRpcSwitchoverCount = new Counter(
+  "tricklepay_indexer_rpc_switchover_total",
+  "Total switchovers to a fallback RPC endpoint due to repeated failures.",
 );
 
 /** Total poll loop iterations that raised an unhandled error. */
@@ -379,4 +391,14 @@ export const tokenListCacheRequests = new Counter(
   "tricklepay_tokens_cache_requests",
   "Token-list server cache requests.",
   ["result"],
+);
+
+// ---------------------------------------------------------------------------
+
+// Maintenance ---------------------------------------------------------------
+
+/** Total rows deleted by the in-process prune job. */
+export const prunedRowsCount = new Counter(
+  "tricklepay_prune_rows_deleted",
+  "Total rows deleted by the in-process prune job.",
 );

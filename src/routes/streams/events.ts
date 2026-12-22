@@ -3,6 +3,7 @@
 import type { FastifyInstance } from "fastify";
 
 import { QueryTimeoutError } from "../../db.js";
+import { DEFAULT_LIMIT, MAX_LIMIT } from "../../lib/pagination.js";
 import { bigIntToStringNullable, sendError } from "../../lib/response.js";
 import { isStreamIdOutOfRange, parseStreamId } from "../../lib/stream-id.js";
 import { listIndexedEvents, listIndexedEventsWithCumulative, type DecimalField, type IndexedEventKind, type IndexedEventRecord } from "../../repositories/indexed-events.js";
@@ -23,7 +24,9 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
         description:
           "Returns the indexed event history for a single stream in ascending chain order. " +
           "The event ids are TOID-index values, so the array is deterministic and replay-safe. " +
-          "Pass cumulative=true to include running withdrawal totals computed by the database.",
+          "Pass cumulative=true to include running withdrawal totals computed by the database. " +
+          `Results are paginated: at most \`limit\` events (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}) are returned. ` +
+          "When more events exist, the X-Next-Cursor response header holds the cursor for the next page.",
         tags: ["streams"],
         params: {
           type: "object",
@@ -42,11 +45,30 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
             kind: {
               type: "string",
               enum: ["created", "withdrawn", "cancelled", "topped_up", "recipient_transferred"],
-              description: "Filter events by kind.",
+              description:
+                "Return only events of this kind; any other value returns 400. Applied in the database, " +
+                "before the running total of cumulative=true is computed.",
             },
             cumulative: {
               type: "boolean",
-              description: "Include running withdrawal totals per event. Computed server-side.",
+              description:
+                "When true, every event also carries cumulativeWithdrawn: the amount withdrawn from the stream " +
+                "up to and including that event, computed by the database over the whole history (so later pages " +
+                "keep the correct total). Combined with kind, only events of that kind are summed: " +
+                "kind=withdrawn gives the same totals, any other kind gives 0. Default false.",
+            },
+            limit: {
+              type: "integer",
+              minimum: 1,
+              maximum: MAX_LIMIT,
+              default: DEFAULT_LIMIT,
+              description: `Page size (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}).`,
+            },
+            cursor: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+              description: "The X-Next-Cursor header from the previous page.",
             },
           },
           additionalProperties: false,
@@ -62,7 +84,12 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { id } = request.params as { id: string };
-      const { kind, cumulative } = (request.query as { kind?: string; cumulative?: boolean }) ?? {};
+      const {
+        kind,
+        cumulative,
+        limit = DEFAULT_LIMIT,
+        cursor,
+      } = (request.query as { kind?: string; cumulative?: boolean; limit?: number; cursor?: string }) ?? {};
       const streamId = parseStreamId(id);
       if (streamId === null) {
         if (isStreamIdOutOfRange(id)) {
@@ -95,9 +122,15 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
         return sendError(reply, request, 404, "NOT_FOUND", "stream not found");
       }
 
-      const events: (IndexedEventRecord & { cumulativeWithdrawn?: DecimalField | null })[] = cumulative
-        ? await listIndexedEventsWithCumulative(streamId, kind as IndexedEventKind | undefined)
-        : await listIndexedEvents(streamId, kind as IndexedEventKind | undefined);
+      // Fetch one extra row to learn whether another page follows.
+      const page = { limit: limit + 1, ...(cursor === undefined ? {} : { after: cursor }) };
+      const rows: (IndexedEventRecord & { cumulativeWithdrawn?: DecimalField | null })[] = cumulative
+        ? await listIndexedEventsWithCumulative(streamId, kind as IndexedEventKind | undefined, page)
+        : await listIndexedEvents(streamId, kind as IndexedEventKind | undefined, page);
+      const events = rows.slice(0, limit);
+      if (rows.length > limit) {
+        reply.header("X-Next-Cursor", events[events.length - 1].eventId);
+      }
 
       reply.header("Cache-Control", "public, max-age=30");
       return events.map((event) => {

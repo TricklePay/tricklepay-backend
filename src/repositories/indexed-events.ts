@@ -41,9 +41,16 @@ export interface IndexedEventRecord {
   closedAt: bigint | null;
 }
 
+/** One page of a stream's events: rows after the `after` event id, at most `limit`. */
+export interface IndexedEventPage {
+  limit: number;
+  after?: string;
+}
+
 export async function listIndexedEvents(
   streamId: bigint,
   kind?: IndexedEventKind,
+  page?: IndexedEventPage,
 ): Promise<IndexedEventRecord[]> {
   return measureRepositoryCall("listIndexedEvents", async () => {
   const where: Prisma.IndexedEventWhereInput = {
@@ -52,10 +59,14 @@ export async function listIndexedEvents(
   if (kind !== undefined) {
     where.kind = kind;
   }
+  if (page?.after !== undefined) {
+    where.eventId = { gt: page.after };
+  }
   const rows = await withQueryTimeout(
     prisma.indexedEvent.findMany({
       where,
       orderBy: { eventId: "asc" },
+      ...(page ? { take: page.limit } : {}),
     }),
   );
   return rows as unknown as IndexedEventRecord[];
@@ -68,13 +79,17 @@ export async function listIndexedEvents(
 export async function listIndexedEventsWithCumulative(
   streamId: bigint,
   kind?: IndexedEventKind,
+  page?: IndexedEventPage,
 ): Promise<(IndexedEventRecord & { cumulativeWithdrawn: DecimalField | null })[]> {
   const streamIdStr = streamId.toString();
   const kindFilter = kind !== undefined ? `AND kind = '${kind}'` : "";
   
   // Use a window function to compute running withdrawal totals in order.
   // Only withdrawal events carry an amount; other events get null.
+  // The totals are computed over the whole history first and the page is cut
+  // afterwards, so a later page still carries the correct running total.
   const query = `
+    WITH history AS (
     SELECT 
       "eventId",
       "kind",
@@ -97,11 +112,17 @@ export async function listIndexedEventsWithCumulative(
         AS "cumulativeWithdrawn"
     FROM "IndexedEvent"
     WHERE "streamId" = $1 ${kindFilter}
+    )
+    SELECT * FROM history
+    WHERE ($2::text IS NULL OR "eventId" > $2::text)
     ORDER BY "eventId" ASC
+    ${page ? "LIMIT $3" : ""}
   `;
 
+  const params: unknown[] = [streamIdStr, page?.after ?? null];
+  if (page) params.push(page.limit);
   const rows = await withQueryTimeout(
-    prisma.$queryRawUnsafe(query, streamIdStr),
+    prisma.$queryRawUnsafe(query, ...params),
   );
   return rows as (IndexedEventRecord & { cumulativeWithdrawn: DecimalField | null })[];
 }
@@ -126,6 +147,47 @@ export function indexedEventFromDecoded(event: StreamEvent): IndexedEventRecord 
     cliffTime: "cliffTime" in event ? event.cliffTime : null,
     closedAt: event.closedAt,
   };
+}
+
+export interface AccountEventFeedOptions {
+  kind?: IndexedEventKind;
+  /** Opaque cursor: an eventId. The page returns events with eventId < cursor. */
+  cursor?: string;
+  limit?: number;
+}
+
+export const DEFAULT_ACCOUNT_EVENT_LIMIT = 50;
+export const MAX_ACCOUNT_EVENT_LIMIT = 100;
+
+/**
+ * Returns indexed events where the given address appears as sender or
+ * recipient, newest first (descending eventId). Supports cursor-based
+ * pagination and optional kind filter.
+ */
+export async function listIndexedEventsByAccount(
+  address: string,
+  opts: AccountEventFeedOptions = {},
+): Promise<IndexedEventRecord[]> {
+  return measureRepositoryCall("listIndexedEventsByAccount", async () => {
+    const limit = Math.min(opts.limit ?? DEFAULT_ACCOUNT_EVENT_LIMIT, MAX_ACCOUNT_EVENT_LIMIT);
+    const where: Prisma.IndexedEventWhereInput = {
+      OR: [{ sender: address }, { recipient: address }],
+    };
+    if (opts.kind !== undefined) {
+      where.kind = opts.kind;
+    }
+    if (opts.cursor !== undefined) {
+      where.eventId = { lt: opts.cursor };
+    }
+    const rows = await withQueryTimeout(
+      prisma.indexedEvent.findMany({
+        where,
+        orderBy: { eventId: "desc" },
+        take: limit + 1,
+      }),
+    );
+    return rows as unknown as IndexedEventRecord[];
+  });
 }
 
 export async function recordIndexedEvent(

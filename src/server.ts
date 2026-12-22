@@ -195,6 +195,7 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
     },
     maxTrackedClients: config?.maxTrackedRateLimitClients ?? 10_000,
     allowlist: rateLimitAllowlist,
+    ipv6PrefixLength: config?.rateLimitIpv6Prefix,
   });
   app.addHook("onRequest", rateLimiter);
 
@@ -296,6 +297,7 @@ export async function buildServer(config?: Partial<Config>): Promise<FastifyInst
       "X-Total-Count",
       "X-Indexer-Lag-Ledgers",
       "X-Data-Stale",
+      "X-Next-Cursor",
     ],
   });
 
