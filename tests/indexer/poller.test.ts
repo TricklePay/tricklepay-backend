@@ -438,11 +438,14 @@ describe("Poller", () => {
   // Uses a realistic interval so the doubling is observable (the shared config
   // uses pollIntervalMs 0, which would collapse every delay to 0).
   const backoffConfig = { ...config, pollIntervalMs: 1000, maxBackoffMs: 7000 };
+  // A deterministic random returning 0.5 produces zero jitter (0.5×(0.5-0.5)=0),
+  // so exact delay values can be asserted without dealing with randomness.
+  const noJitter = () => 0.5;
 
   it("increases the retry delay with consecutive failures and respects the ceiling", async () => {
     // Timing decisions are checked without sleeping by reading the computed
     // delay directly. 1000ms base, doubling each failure, capped at 7000ms.
-    const poller = new Poller(server, backoffConfig, log);
+    const poller = new Poller(server, backoffConfig, log, noJitter);
 
     (poller as any).consecutiveFailures = 0;
     expect((poller as any).backoffDelay()).toBe(1000);
@@ -456,11 +459,32 @@ describe("Poller", () => {
     expect((poller as any).backoffDelay()).toBe(7000); // still capped
   });
 
+  it("applies jitter in the range [0.75×base, 1.25×base)", () => {
+    // random()=0 → jitter = 0.5×(0-0.5)×base = -0.25×base → 0.75×base
+    // random()=1 → jitter = 0.5×(1-0.5)×base = +0.25×base → 1.25×base (rounded)
+    const poller0 = new Poller(server, backoffConfig, log, () => 0);
+    const poller1 = new Poller(server, backoffConfig, log, () => 1 - Number.EPSILON);
+    (poller0 as any).consecutiveFailures = 1; // base = 2000
+    (poller1 as any).consecutiveFailures = 1;
+    const low = (poller0 as any).backoffDelay() as number;
+    const high = (poller1 as any).backoffDelay() as number;
+    expect(low).toBe(1500);  // 0.75 × 2000
+    expect(high).toBeLessThanOrEqual(2500); // ≤ 1.25 × 2000
+    expect(high).toBeGreaterThan(2000);
+  });
+
+  it("clamps jitter upswing to maxBackoffMs", () => {
+    // At the ceiling (base already = maxBackoffMs), adding +25% must not exceed the cap.
+    const poller = new Poller(server, backoffConfig, log, () => 1 - Number.EPSILON);
+    (poller as any).consecutiveFailures = 10; // base clamped to 7000
+    expect((poller as any).backoffDelay()).toBe(7000);
+  });
+
   it("resets the delay to the normal interval after a successful poll", async () => {
     // A single successful tick must clear the failure streak so the next
     // wait returns to the normal interval, not the backed-off one. Driving
     // start() (which owns the reset) with a stop-on-save keeps it fast.
-    const poller = new Poller(server, backoffConfig, log);
+    const poller = new Poller(server, backoffConfig, log, noJitter);
     (poller as any).consecutiveFailures = 4;
 
     chain.getContractEvents.mockResolvedValue(pageOf(captured.events));
@@ -479,7 +503,7 @@ describe("Poller", () => {
     // Drive start() (which owns the increment) and stop after the first tick.
     chain.getContractEvents.mockRejectedValue(new Error("rpc unavailable"));
 
-    const poller = new Poller(server, backoffConfig, log);
+    const poller = new Poller(server, backoffConfig, log, noJitter);
     const tick = (poller as any).tick.bind(poller);
     (poller as any).tick = async (position: unknown) => {
       try {

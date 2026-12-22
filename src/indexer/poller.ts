@@ -89,13 +89,17 @@ export class Poller {
   // a long backfill or a stall produces one line instead of one per tick.
   private lagWarned = false;
   private readonly log: Logger;
+  // Injectable random source so tests can produce deterministic delays.
+  private readonly random: () => number;
 
   constructor(
     private readonly server: rpc.Server,
     private readonly config: Config,
     logger: Logger,
+    random: () => number = Math.random,
   ) {
     this.log = logger.child({ module: "indexer" });
+    this.random = random;
   }
 
   // Whether the indexer has made progress. The readiness endpoint uses this to
@@ -179,13 +183,21 @@ export class Poller {
 
   // Milliseconds to wait before the next poll, given how many failures have
   // happened in a row. Zero failures means the normal interval; each further
-  // failure doubles it, capped at maxBackoffMs.
+  // failure doubles the base, capped at maxBackoffMs. A random factor in the
+  // range [0.75, 1.25) is then applied so instances that fail together do not
+  // retry in lock-step against the same RPC endpoint.
   private backoffDelay(): number {
-    if (this.consecutiveFailures <= 0) return this.config.pollIntervalMs;
-    return Math.min(
-      this.config.pollIntervalMs * 2 ** this.consecutiveFailures,
-      this.config.maxBackoffMs,
-    );
+    const base = this.consecutiveFailures <= 0
+      ? this.config.pollIntervalMs
+      : Math.min(
+          this.config.pollIntervalMs * 2 ** this.consecutiveFailures,
+          this.config.maxBackoffMs,
+        );
+    // Jitter: uniform ±25 % of the base delay, so the actual delay is in
+    // [0.75 × base, 1.25 × base). The result is clamped to the ceiling so
+    // the jitter upswing never exceeds maxBackoffMs.
+    const jitter = base * 0.5 * (this.random() - 0.5);
+    return Math.min(Math.round(base + jitter), this.config.maxBackoffMs);
   }
 
   stop(): void {

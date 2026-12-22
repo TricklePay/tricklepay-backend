@@ -16,10 +16,10 @@ vi.mock("../../src/repositories/streams.js", async (importOriginal) => {
 const { streamRoutes } = await import("../../src/routes/streams.js");
 const { buildServer } = await import("../../src/server.js");
 
-async function getTokens() {
+async function getTokens(headers: Record<string, string> = {}) {
   const app = Fastify();
   await app.register(streamRoutes);
-  const response = await app.inject({ method: "GET", url: "/tokens" });
+  const response = await app.inject({ method: "GET", url: "/tokens", headers });
   await app.close();
   return response;
 }
@@ -107,6 +107,50 @@ describe("GET /tokens", { timeout: 20000 }, () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("public, max-age=30");
+  });
+
+  it("returns a weak ETag derived from the response body", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const response = await getTokens();
+
+    expect(response.statusCode).toBe(200);
+    const etag = response.headers["etag"] as string;
+    expect(etag).toMatch(/^W\/"[0-9a-f]{64}"$/);
+  });
+
+  it("returns 304 when If-None-Match matches the current ETag", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const first = await getTokens();
+    const etag = first.headers["etag"] as string;
+
+    const second = await getTokens({ "if-none-match": etag });
+    expect(second.statusCode).toBe(304);
+    expect(second.body).toBe("");
+  });
+
+  it("returns 304 for the wildcard validator *", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const response = await getTokens({ "if-none-match": "*" });
+    expect(response.statusCode).toBe(304);
+  });
+
+  it("returns 200 when If-None-Match does not match", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const response = await getTokens({ "if-none-match": '"stale-tag"' });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["etag"]).toBeDefined();
+  });
+
+  it("returns different ETags for different bodies", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const empty = await getTokens();
+
+    streamsRepo.listTokens.mockResolvedValue([
+      { token: "CTOKEN", count: 1, totalStreamed: "1", totalAmount: "1", total: "1" },
+    ]);
+    const withData = await getTokens();
+
+    expect(empty.headers["etag"]).not.toBe(withData.headers["etag"]);
   });
 
   it("appears in the OpenAPI document", async () => {

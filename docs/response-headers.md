@@ -22,7 +22,7 @@ read back out of `src/routes/*.ts`, `src/health-routes.ts`,
 | `GET /streams/:id/events` | `public, max-age=30` | — | — | Yes — 400/404 carry neither |
 | `GET /streams/:id/schedule` | `public, max-age=30` | `"<updatedLedger>-schedule-<points>"` | — | Yes — 400/404 carry neither |
 | `GET /accounts/:address/summary` | `public, max-age=30` | — | — | Yes — 400 carries neither |
-| `GET /tokens` | `public, max-age=30` | — | — | Always 200 |
+| `GET /tokens` | `public, max-age=30` | `W/"<sha256 of body>"` | — | Always 200 |
 | `GET /metrics` | — | — | `Content-Type: text/plain; version=0.0.4; charset=utf-8` | — |
 | Any route, `429` (rate limited) | — | — | `Retry-After: <seconds>` | — |
 | Any unmatched route, `404` | — | — | — | — |
@@ -113,6 +113,9 @@ below hold on every one of them:
   (streams, `total`, `nextCursor`, pagination) does. A list has no single
   version column to derive a tag from, and the body hash only promises
   semantic equivalence, hence `W/`.
+- **`GET /tokens`** also uses a weak tag (`weakEtagFromBody`): a SHA-256 of
+  the serialized token-summary array. Like the stream list, there is no single
+  version column, so the body hash is the right primitive.
 
 `ifNoneMatchMatches` applies RFC 9110 weak comparison: `*` matches any current
 representation, a comma-separated list matches if any entry does, and the weak
@@ -122,7 +125,7 @@ a match the route replies `304` with an empty body rather than re-sending a
 response the client already has.
 
 No other endpoint sets `ETag`: `/streams/:id/events`, `/streams/summary`,
-`/tokens`, and `/accounts/:address/summary` return collections or aggregates
+and `/accounts/:address/summary` return collections or aggregates
 that don't reduce to one stream's `updatedLedger` and have not needed
 revalidation.
 
