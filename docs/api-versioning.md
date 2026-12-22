@@ -99,3 +99,5 @@ To migrate from the deprecated unversioned endpoints to the stable `/v1` API:
 3. **No schema changes**: The response schemas, query parameters, and headers are identical between unversioned and `/v1` endpoints during the transition period.
 
 4. **Timeline**: Unversioned endpoints will be removed in the next major version (v2.0.0). Plan your migration accordingly.
+
+- See [Client Migration Guide: `reference`, `chainCreatedAt`, and History Events](reference-and-creation-time-migration.md) for additive field changes and nullable backfill behavior.
