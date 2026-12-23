@@ -20,6 +20,7 @@ The architecture overview is listed first; the remaining documents are listed al
 
 - [architecture.md](architecture.md): Overview of how the poller, the `Stream` and `IndexedEvent` tables, the in-process event bus, and the HTTP routes fit together, with links to the detailed guides.
 - [adding-metrics.md](adding-metrics.md): Guide to registering a new Prometheus metric (`Counter`, `Gauge`, or `Histogram`) and exposing it from `/metrics`.
+- [alerting.md](alerting.md): Example Prometheus alert rules for indexer lag, consecutive failures, poll errors, a stale poll and rate limiting, with threshold rationale and runbook links.
 - [api-error-codes.md](api-error-codes.md): Reference for the stable, machine-readable error codes returned in API failures, their response shape, and the log redaction behaviour that prevents sensitive information from reaching clients.
 - [api-versioning.md](api-versioning.md): Stability guarantees, versioning policy, and change-management rules for the HTTP API.
 - [backfill-duration.md](backfill-duration.md): Explains what determines how long an indexer backfill takes, how to estimate remaining progress, and the metric that shows it.

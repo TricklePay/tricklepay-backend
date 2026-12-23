@@ -1133,6 +1133,8 @@ tricklepay_indexer_poll_last_success_timestamp_seconds < time() - 300
 sum(rate(tricklepay_http_requests_total{status=~"5.."}[5m])) / sum(rate(tricklepay_http_requests_total[5m]))
 ```
 
+Ready-to-use Prometheus alert rules with threshold explanations and runbook links are in [docs/alerting.md](docs/alerting.md).
+
 ## Running locally
 
 Requires **Node.js 20.12 or later**, Docker, and the deployed contract id. The minimum is Node 20.12 because the service uses the built-in `node:` protocol imports and native fetch, which are only fully stable from that release onward — older versions will fail at install or startup. The `engines.node` field in [package.json](package.json) encodes this requirement (`>=20.12`), and the repository also includes a `.nvmrc` pinned to `20.12.0` so `nvm use` drops you onto the right version automatically. Production runs on a newer Node than this floor; see [docs/node-version-policy.md](docs/node-version-policy.md) for the minimum, tested, and production versions and why they differ.
@@ -1706,6 +1708,9 @@ Poll throughput can be graphed with:
 ```promql
 rate(tricklepay_indexer_poll_success_total[5m])
 ```
+
+Example alert rules for lag, consecutive failures, poll errors, a stale poll
+and rate limiting are in [docs/alerting.md](docs/alerting.md).
 
 
 ## Deployment
