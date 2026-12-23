@@ -103,20 +103,71 @@ describe("poller recovery from mid-page failure", () => {
   it("recovers from database failure after processing first event, does not double-apply", async () => {
     if (!enabled) return;
 
-    const events = [captured.events[0], captured.events[1]];
-    const server = mockServer(events);
-    const originalTransaction = prisma.$transaction.bind(prisma);
-    let transactionCount = 0;
+    // We'll simulate a page with 3 events: created, withdrawn, cancelled
+    // The database will fail after the first event (created) is applied
+    // On recovery, the page is replayed but the first event should be skipped (idempotent)
 
-    (prisma as unknown as { $transaction: typeof prisma.$transaction }).$transaction = (async (
-      callback: Parameters<typeof prisma.$transaction>[0],
-    ) => {
-      transactionCount += 1;
-      if (transactionCount === 2) {
+    const events = [
+      captured.events[0], // created event for stream 42
+      captured.events[1], // withdrawn event for stream 42
+      captured.events[2], // cancelled event for stream 42
+    ];
+
+    let applyCount = 0;
+    let shouldFail = true;
+
+    // Create a mock RPC server
+    const mockServer = {
+      getLatestLedger: async () => ({ sequence: CHAIN_HEAD, id: "abc123" }),
+      getEvents: async () => ({
+        events,
+        latestLedger: CHAIN_HEAD,
+        cursor: "0241763773516349440-0000000001",
+      }),
+    } as unknown as rpc.Server;
+
+    const config: Config = {
+      port: 3000,
+      host: "0.0.0.0",
+      databaseUrl: url,
+      network: "testnet",
+      networkPassphrase: PASSPHRASE,
+      rpcUrl: "https://soroban-testnet.stellar.org",
+      contractId: CONTRACT_ID,
+      pollIntervalMs: 0,
+      startLedger: 56000000,
+      maxBackoffMs: 60000,
+      maxPagesPerTick: 1,
+      bodyLimit: 1048576,
+      queryStringLimit: 2048,
+      compressionThresholdBytes: 1024,
+      trustedProxies: [],
+      rateLimitAllowlist: [],
+      rateLimitMax: 100,
+      rateLimitWindowMs: 60000,
+      readinessRetryAfterSeconds: 10,
+      readyMaxStalenessMs: 300000,
+      enableDocsUi: true,
+      publicBaseUrl: "http://localhost:3000",
+      metricsToken: undefined,
+      connectionTimeoutMs: 30000,
+      summaryCacheTtlMs: 30000,
+      lagWarnLedgers: 0,
+    };
+
+    const logger = pino({ level: "silent" });
+    const poller = new Poller(mockServer, config, logger);
+
+    // Inject a custom prisma transaction that fails after first event
+    const originalTransaction = prisma.$transaction.bind(prisma);
+    prisma.$transaction = (async (callback: any) => {
+      applyCount++;
+      if (shouldFail && applyCount === 2) {
+        // Fail on the second event (withdrawn)
         throw new Error("Simulated database connection lost");
       }
-      return originalTransaction(callback as never);
-    }) as typeof prisma.$transaction;
+      return originalTransaction(callback);
+    }) as any;
 
     try {
       const poller = new Poller(server, config, logger);
@@ -180,20 +231,67 @@ describe("poller recovery from mid-page failure", () => {
   it("does not advance lastLedger past unapplied events during failure", async () => {
     if (!enabled) return;
 
-    const events = [captured.events[0], captured.events[1], captured.events[2]];
-    const server = mockServer(events);
-    const originalTransaction = prisma.$transaction.bind(prisma);
-    let transactionCount = 0;
+    const events = [
+      captured.events[0], // ledger 56000001 - created
+      captured.events[1], // ledger 56201455 - withdrawn  
+      captured.events[2], // ledger 56290013 - cancelled
+    ];
 
-    (prisma as unknown as { $transaction: typeof prisma.$transaction }).$transaction = (async (
-      callback: Parameters<typeof prisma.$transaction>[0],
-    ) => {
-      transactionCount += 1;
-      if (transactionCount === 3) {
+    let eventCount = 0;
+
+    // Create a mock RPC server
+    const mockServer = {
+      getLatestLedger: async () => ({ sequence: CHAIN_HEAD, id: "abc123" }),
+      getEvents: async () => ({
+        events,
+        latestLedger: CHAIN_HEAD,
+        cursor: "test-cursor",
+      }),
+    } as unknown as rpc.Server;
+
+    const config: Config = {
+      port: 3000,
+      host: "0.0.0.0",
+      databaseUrl: url,
+      network: "testnet",
+      networkPassphrase: PASSPHRASE,
+      rpcUrl: "https://soroban-testnet.stellar.org",
+      contractId: CONTRACT_ID,
+      pollIntervalMs: 0,
+      startLedger: 56000000,
+      maxBackoffMs: 60000,
+      maxPagesPerTick: 1,
+      bodyLimit: 1048576,
+      queryStringLimit: 2048,
+      compressionThresholdBytes: 1024,
+      trustedProxies: [],
+      rateLimitAllowlist: [],
+      rateLimitMax: 100,
+      rateLimitWindowMs: 60000,
+      readinessRetryAfterSeconds: 10,
+      readyMaxStalenessMs: 300000,
+      enableDocsUi: true,
+      publicBaseUrl: "http://localhost:3000",
+      metricsToken: undefined,
+      connectionTimeoutMs: 30000,
+      summaryCacheTtlMs: 30000,
+      lagWarnLedgers: 0,
+    };
+
+    const logger = pino({ level: "silent" });
+
+    // Inject failure after first event
+    const originalTransaction = prisma.$transaction.bind(prisma);
+    prisma.$transaction = (async (callback: any) => {
+      eventCount++;
+      if (eventCount === 2) {
+        // Fail on second event
         throw new Error("Database failure");
       }
-      return originalTransaction(callback as never);
-    }) as typeof prisma.$transaction;
+      return originalTransaction(callback);
+    }) as any;
+
+    const poller = new Poller(mockServer, config, logger);
 
     try {
       const poller = new Poller(server, config, logger);
@@ -228,18 +326,60 @@ describe("poller recovery from mid-page failure", () => {
     if (!enabled) return;
 
     const events = [captured.events[0], captured.events[1]];
-    const server = mockServer(events);
-    const originalTransaction = prisma.$transaction.bind(prisma);
-    let failTransactions = true;
 
-    (prisma as unknown as { $transaction: typeof prisma.$transaction }).$transaction = (async (
-      callback: Parameters<typeof prisma.$transaction>[0],
-    ) => {
-      if (failTransactions) {
+    let firstRun = true;
+
+    const mockServer = {
+      getLatestLedger: async () => ({ sequence: CHAIN_HEAD, id: "abc123" }),
+      getEvents: async () => ({
+        events,
+        latestLedger: CHAIN_HEAD,
+        cursor: "cursor-1",
+      }),
+    } as unknown as rpc.Server;
+
+    const config: Config = {
+      port: 3000,
+      host: "0.0.0.0",
+      databaseUrl: url,
+      network: "testnet",
+      networkPassphrase: PASSPHRASE,
+      rpcUrl: "https://soroban-testnet.stellar.org",
+      contractId: CONTRACT_ID,
+      pollIntervalMs: 0,
+      startLedger: 56000000,
+      maxBackoffMs: 60000,
+      maxPagesPerTick: 1,
+      bodyLimit: 1048576,
+      queryStringLimit: 2048,
+      compressionThresholdBytes: 1024,
+      trustedProxies: [],
+      rateLimitAllowlist: [],
+      rateLimitMax: 100,
+      rateLimitWindowMs: 60000,
+      readinessRetryAfterSeconds: 10,
+      readyMaxStalenessMs: 300000,
+      enableDocsUi: true,
+      publicBaseUrl: "http://localhost:3000",
+      metricsToken: undefined,
+      connectionTimeoutMs: 30000,
+      summaryCacheTtlMs: 30000,
+      lagWarnLedgers: 0,
+    };
+
+    const logger = pino({ level: "silent" });
+
+    // Inject failure on first run, success on second
+    const originalTransaction = prisma.$transaction.bind(prisma);
+    prisma.$transaction = (async (callback: any) => {
+      if (firstRun) {
+        firstRun = false;
         throw new Error("First run fails");
       }
-      return originalTransaction(callback as never);
-    }) as typeof prisma.$transaction;
+      return originalTransaction(callback);
+    }) as any;
+
+    const poller1 = new Poller(mockServer, config, logger);
 
     try {
       const poller1 = new Poller(server, config, logger);

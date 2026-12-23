@@ -12,7 +12,7 @@
 import { isIPv6 } from "node:net";
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { errorCodeForStatus } from "./error-redaction.js";
-import { sendError } from "./lib/response.js";
+import { rateLimitedTotal } from "./metrics.js";
 
 export type RouteGroup = "detail" | "list" | "summary" | "default";
 
@@ -234,13 +234,46 @@ export function createRateLimiterHook(config: RateLimiterConfig) {
     );
     const window = getOrResetWindow(clientState, group, limits, now);
 
+    // Get or initialize client state
+    let clientState = clientStates.get(request.ip);
+    if (!clientState) {
+      // Evict the least recently used client if we've hit the tracking limit.
+      // Map iteration order is maintained as an LRU queue, so this is O(1).
+      if (clientStates.size >= config.maxTrackedClients) {
+        const leastRecentlyUsedIp = clientStates.keys().next().value;
+        if (leastRecentlyUsedIp !== undefined) {
+          clientStates.delete(leastRecentlyUsedIp);
+        }
+      }
+      clientState = new Map();
+      clientStates.set(request.ip, clientState);
+    } else {
+      // Refresh the client's position on every request, including rejected
+      // requests, so active clients are not evicted ahead of idle clients.
+      clientStates.delete(request.ip);
+      clientStates.set(request.ip, clientState);
+    }
+
+    // Get or initialize the window for this group
+    let window = clientState.get(group);
+    if (!window || window.resetAt <= now) {
+      window = { requests: 0, resetAt: now + limits.windowMs };
+      clientState.set(group, window);
+    }
+
+    // Check if limit is exceeded
     if (window.requests >= limits.max) {
       const retryAfter = Math.max(1, Math.ceil((window.resetAt - now) / 1000));
-      void reply.header("Retry-After", String(retryAfter));
-      sendError(reply, request, 429, errorCodeForStatus(429), "rate limit exceeded", {
-        group,
-      });
-      return;
+      rateLimitedTotal.inc({ group });
+      return reply
+        .header("Retry-After", String(retryAfter))
+        .status(429)
+        .send({
+          code: errorCodeForStatus(429),
+          error: "rate limit exceeded",
+          group,
+          requestId: request.id,
+        });
     }
 
     window.requests += 1;

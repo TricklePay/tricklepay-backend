@@ -194,9 +194,9 @@ export async function recordIndexedEvent(
   record: IndexedEventRecord,
   tx?: Prisma.TransactionClient,
 ): Promise<void> {
-  await measureRepositoryCall("recordIndexedEvent", () => {
+  await measureRepositoryCall("recordIndexedEvent", async () => {
     const db = tx ?? prisma;
-    return db.indexedEvent.createMany({
+    await db.indexedEvent.createMany({
       data: record as unknown as Prisma.IndexedEventCreateManyInput,
       skipDuplicates: true,
     });

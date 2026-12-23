@@ -141,6 +141,13 @@ describe("GET /streams/:id", () => {
     expect(response.headers["cache-control"]).toBeUndefined();
   });
 
+  it("accepts a padded stream id using the shared parser", async () => {
+    streamsRepo.getStream.mockResolvedValue(makeStream({ streamId: 7n }));
+    const response = await getStreamById("007");
+    expect(response.statusCode).toBe(200);
+    expect(streamsRepo.getStream).toHaveBeenCalledWith({ streamId: 7n });
+  });
+
   it("includes createdLedger and updatedLedger in the stream view (#491)", async () => {
     streamsRepo.getStream.mockResolvedValue(
       makeStream({ createdLedger: 12345, updatedLedger: 67890 }),

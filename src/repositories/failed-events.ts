@@ -35,8 +35,8 @@ export interface FailedEventInput {
 // failures increment `failureCount` and refresh `error` rather than inserting
 // duplicate rows. `firstFailedAt` is only written on the initial insert.
 export async function recordFailedEvent(input: FailedEventInput): Promise<void> {
-  await measureRepositoryCall("recordFailedEvent", () =>
-    prisma.failedEvent.upsert({
+  await measureRepositoryCall("recordFailedEvent", async () => {
+    await prisma.failedEvent.upsert({
       where: { eventId: input.eventId },
       create: {
         eventId: input.eventId,
@@ -52,8 +52,8 @@ export async function recordFailedEvent(input: FailedEventInput): Promise<void> 
         error: input.error,
         failureCount: { increment: 1 },
       },
-    })
-  );
+    });
+  });
 }
 
 // Returns the total count of unresolved failed events.
