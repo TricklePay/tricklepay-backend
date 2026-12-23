@@ -1,0 +1,63 @@
+# Example Prometheus alert rules for the TricklePay backend.
+# Thresholds are starting points; see docs/alerting.md for the rationale and
+# how to tune them for your deployment.
+groups:
+  - name: tricklepay-indexer
+    rules:
+      - alert: TricklePayIndexerLagHigh
+        # 1000 ledgers matches the default INDEXER_LAG_WARN_LEDGERS.
+        expr: tricklepay_indexer_lag_ledgers > 1000
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TricklePay indexer lag exceeds 1000 ledgers"
+          description: "The indexer is {{ $value }} ledgers behind the chain head. A large lag can be normal during backfill or a quiet contract period; check the poll heartbeat and follow the runbook before treating it as a stall."
+          runbook_url: "https://github.com/TricklePay/tricklepay-backend/blob/main/docs/indexer-lag.md"
+
+      - alert: TricklePayIndexerConsecutiveFailures
+        # Three consecutive failures already put the poller into backoff.
+        expr: tricklepay_indexer_consecutive_failures >= 3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TricklePay indexer has {{ $value }} consecutive poll failures"
+          description: "Poll iterations have failed repeatedly for at least 5 minutes. The poller is retrying with exponential backoff; follow the runbook to identify the failing dependency."
+          runbook_url: "https://github.com/TricklePay/tricklepay-backend/blob/main/docs/indexer-stalled-runbook.md"
+
+      - alert: TricklePayIndexerPollErrors
+        # Any sustained unhandled poll error rate; the counter resets on restart.
+        expr: rate(tricklepay_indexer_poll_errors_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TricklePay indexer poll iterations are failing"
+          description: "The indexer has recorded unhandled poll errors continuously over the last 5 minutes. Check the logs and dependencies following the runbook."
+          runbook_url: "https://github.com/TricklePay/tricklepay-backend/blob/main/docs/indexer-stalled-runbook.md"
+
+      - alert: TricklePayIndexerPollStale
+        # No successful poll for 5 minutes (default interval is 5 seconds and
+        # default max backoff is 60 seconds); sustained for another 5 minutes.
+        expr: time() - tricklepay_indexer_poll_last_success_timestamp_seconds > 300
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "TricklePay indexer has not completed a successful poll in over 5 minutes"
+          description: "The last successful poll timestamp is more than 300 seconds old (a value of 0 means no poll has succeeded since process start). Follow the runbook to check whether the poller is stalled."
+          runbook_url: "https://github.com/TricklePay/tricklepay-backend/blob/main/docs/indexer-stalled-runbook.md"
+
+  - name: tricklepay-http
+    rules:
+      - alert: TricklePayRateLimitRejections
+        # More than one 429 per second, averaged over 5m and sustained for 10m.
+        expr: sum(rate(tricklepay_http_requests_total{status="429"}[5m])) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TricklePay is rejecting more than 1 request/second with 429"
+          description: "Sustained rate-limit rejections over the last 10 minutes. A client may be repeatedly hitting its limit or the configured limits may be too tight; follow the runbook to identify the affected route groups."
+          runbook_url: "https://github.com/TricklePay/tricklepay-backend/blob/main/docs/rate-limiting.md"

@@ -111,5 +111,6 @@ This is normal for newly started instances — wait a few scrape intervals (defa
 
 ## See Also
 
+- `docs/alerting.md` — Example Prometheus alert rules and threshold rationale
 - `docs/CONFIGURATION.md` — Configuration options including `METRICS_TOKEN` for authentication
 - `/metrics` endpoint — Raw Prometheus format metrics exposed by the service
