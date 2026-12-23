@@ -15,6 +15,7 @@ import {
   DEFAULT_READINESS_RETRY_AFTER_SECONDS,
   DEFAULT_COMPRESSION_THRESHOLD_BYTES,
   DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS,
+  DEFAULT_TOKEN_LIST_CACHE_TTL_MS,
   MIN_POLL_INTERVAL_MS,
   isLocalUrl,
   loadConfig,
@@ -160,6 +161,7 @@ describe("loadConfig — default values for unset optional settings", () => {
           maxPagesPerTick: DEFAULT_MAX_PAGES_PER_TICK,
           lagWarnLedgers: DEFAULT_LAG_WARN_LEDGERS,
           summaryCacheTtlMs: DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS,
+          tokenListCacheTtlMs: DEFAULT_TOKEN_LIST_CACHE_TTL_MS,
           bodyLimit: 1048576,
           queryStringLimit: 2048,
           compressionThresholdBytes: DEFAULT_COMPRESSION_THRESHOLD_BYTES,
@@ -294,6 +296,25 @@ describe("loadConfig — default values for unset optional settings", () => {
         network: "mainnet",
         rpcUrl: "https://mainnet.sorobanrpc.com",
       });
+    });
+  });
+});
+
+describe("loadConfig — TOKEN_LIST_CACHE_TTL_MS", () => {
+  it("accepts a configured non-negative TTL", () => {
+    withEnv({ TOKEN_LIST_CACHE_TTL_MS: "2500" }, () => {
+      expect(loadConfig().tokenListCacheTtlMs).toBe(2500);
+    });
+    withEnv({ TOKEN_LIST_CACHE_TTL_MS: "0" }, () => {
+      expect(loadConfig().tokenListCacheTtlMs).toBe(0);
+    });
+  });
+
+  it("rejects negative values", () => {
+    withEnv({ TOKEN_LIST_CACHE_TTL_MS: "-1" }, () => {
+      expect(() => loadConfig()).toThrow(
+        "Environment variable TOKEN_LIST_CACHE_TTL_MS must be a non-negative integer",
+      );
     });
   });
 });
@@ -686,6 +707,27 @@ describe("loadConfig — ENABLE_DOCS_UI", () => {
       expect(() => loadConfig()).toThrow(
         'Environment variable ENABLE_DOCS_UI must be "true" or "false"',
       );
+    });
+  });
+});
+
+describe("loadConfig — ADMIN_TOKEN", () => {
+  it("rejects a token shorter than 32 characters", () => {
+    withEnv({ ADMIN_TOKEN: "short" }, () => {
+      expect(() => loadConfig()).toThrow(/ADMIN_TOKEN must be at least 32 characters/);
+    });
+  });
+
+  it("keeps a valid token, trimmed", () => {
+    const token = "a".repeat(32);
+    withEnv({ ADMIN_TOKEN: `  ${token}  ` }, () => {
+      expect(loadConfig().adminToken).toBe(token);
+    });
+  });
+
+  it("disables admin endpoints for a whitespace-only value", () => {
+    withEnv({ ADMIN_TOKEN: "   " }, () => {
+      expect(loadConfig().adminToken).toBeUndefined();
     });
   });
 });

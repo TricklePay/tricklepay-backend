@@ -65,6 +65,26 @@ it("labels the unfiltered token aggregate as total streamed", async () => {
   groupBy.mockRestore();
 });
 
+it("filters the token aggregate by sender", async () => {
+  const sender = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+  const groupBy = vi.spyOn(prisma.stream, "groupBy").mockResolvedValueOnce([] as never);
+
+  await listTokens({ sender });
+
+  expect(groupBy.mock.calls[0]?.[0]).toHaveProperty("where", { sender });
+  groupBy.mockRestore();
+});
+
+it("filters the token aggregate by recipient", async () => {
+  const recipient = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";
+  const groupBy = vi.spyOn(prisma.stream, "groupBy").mockResolvedValueOnce([] as never);
+
+  await listTokens({ recipient });
+
+  expect(groupBy.mock.calls[0]?.[0]).toHaveProperty("where", { recipient });
+  groupBy.mockRestore();
+});
+
 it("returns a bounded aggregate for an account with many streams", async () => {
   const query = vi.spyOn(prisma, "$queryRaw").mockResolvedValueOnce([
     {
@@ -653,5 +673,37 @@ describe("streams repository amount filters", () => {
     await countStreams({ minAmount: 1n, maxAmount: 2n });
     const where = spy.mock.calls[0][0]!.where as { totalAmount: Record<string, Prisma.Decimal> };
     expect(Object.keys(where.totalAmount).sort()).toEqual(["gte", "lte"]);
+  });
+});
+
+describe("end time range filter (#915)", () => {
+  it("applies endsAfter and endsBefore as strict bounds on endTime", async () => {
+    const spy = vi.spyOn(prisma.stream, "findMany").mockResolvedValueOnce([]);
+    await listStreams({ endsAfter: 100n, endsBefore: 200n });
+    const where = spy.mock.lastCall![0]!.where as { AND: Array<Record<string, unknown>> };
+    expect(where.AND).toEqual([{ endTime: { gt: 100n, lt: 200n } }]);
+  });
+
+  it("does not constrain endTime when neither bound is given", async () => {
+    const spy = vi.spyOn(prisma.stream, "findMany").mockResolvedValueOnce([]);
+    await listStreams({});
+    const where = spy.mock.lastCall![0]!.where as Record<string, unknown>;
+    expect(where).not.toHaveProperty("AND");
+  });
+
+  it("keeps the range when a status predicate also constrains endTime", async () => {
+    const now = 150n;
+    const spy = vi.spyOn(prisma.stream, "findMany").mockResolvedValueOnce([]);
+    await listStreams({ status: "streaming", endsBefore: 1_000n }, now);
+    const where = spy.mock.lastCall![0]!.where as Record<string, unknown>;
+    expect(where).toMatchObject({ cancelled: false, startTime: { lte: now }, endTime: { gt: now } });
+    expect(where.AND).toEqual([{ endTime: { lt: 1_000n } }]);
+  });
+
+  it("applies the same range to countStreams", async () => {
+    const spy = vi.spyOn(prisma.stream, "count").mockResolvedValueOnce(0);
+    await countStreams({ endsAfter: 5n });
+    const where = spy.mock.lastCall![0]!.where as { AND: Array<Record<string, unknown>> };
+    expect(where.AND).toEqual([{ endTime: { gt: 5n } }]);
   });
 });

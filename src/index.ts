@@ -5,6 +5,7 @@ import { describeConfig, loadConfig, validateStartLedger } from "./config.js";
 import { disconnect } from "./db.js";
 
 import { Poller } from "./indexer/poller.js";
+import { PruneJob } from "./indexer/prune-job.js";
 
 import { logger } from "./logger.js";
 
@@ -44,7 +45,10 @@ async function main(): Promise<void> {
   await app.register(
     async (v1Instance) => {
       await v1Instance.register(rootRoutes(config));
-      await v1Instance.register(streamRoutes, { summaryCacheTtlMs: config.summaryCacheTtlMs });
+      await v1Instance.register(streamRoutes, {
+        summaryCacheTtlMs: config.summaryCacheTtlMs,
+        tokenListCacheTtlMs: config.tokenListCacheTtlMs,
+      });
       await v1Instance.register(streamUpdateRoutes);
       await v1Instance.register(statusRoutes, { startLedger: config.startLedger, poller: null as any });
       await v1Instance.register(metricsRoutes, { token: config.metricsToken });
@@ -61,11 +65,25 @@ async function main(): Promise<void> {
 
   // Register unversioned routes (deprecated aliases for backwards compatibility)
   await app.register(rootRoutes(config));
-  await app.register(streamRoutes, { summaryCacheTtlMs: config.summaryCacheTtlMs });
+  await app.register(streamRoutes, {
+    summaryCacheTtlMs: config.summaryCacheTtlMs,
+    tokenListCacheTtlMs: config.tokenListCacheTtlMs,
+  });
   await app.register(streamUpdateRoutes);
   await app.register(statusRoutes, { startLedger: config.startLedger, poller });
   await app.register(metricsRoutes, { token: config.metricsToken });
   await app.register(adminRoutes(config));
+
+  // Start the in-process pruning job if enabled
+  let pruneJob: PruneJob | null = null;
+  if (config.pruneIntervalMs > 0) {
+    pruneJob = new PruneJob({
+      intervalMs: config.pruneIntervalMs,
+      retentionAge: config.pruneRetentionAge,
+      logger,
+    });
+    pruneJob.start();
+  }
 
   // Transient errors after the startup check are retried in the background.
   poller.start().catch((err) => {
@@ -73,9 +91,9 @@ async function main(): Promise<void> {
     process.exit(1);
   });
 
-  // Graceful shutdown order (poller -> HTTP server -> database) is documented
+  // Graceful shutdown order (prune job -> poller -> HTTP server -> database) is documented
   // and unit-tested in ./shutdown.ts.
-  const shutdown = createShutdown({ poller, app, disconnect, logger });
+  const shutdown = createShutdown({ pruneJob, poller, app, disconnect, logger });
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
 

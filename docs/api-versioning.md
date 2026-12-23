@@ -33,6 +33,10 @@ The TricklePay API is a contract between the backend service, the web client (`t
 - **Current API Status**: All `/v1/*` endpoints represent the **stable v1 API**. The unversioned endpoints are maintained for backwards compatibility during the transition period.
 - **Specification**: The authoritative API specification is served live via OpenAPI 3.0 at `/docs`, `/docs/json`, and `/docs/yaml`.
 
+### Address Case Handling
+
+The API intentionally accepts lowercase and mixed-case Stellar account (`G...`) and contract (`C...`) addresses and normalizes them to uppercase before matching. This lenient behavior is retained for client compatibility. Muxed (`M...`) addresses are rejected because the stream contract does not accept them as sender, recipient, or token issuer values.
+
 ---
 
 ## What Counts as a Breaking Change
@@ -65,6 +69,54 @@ Every pull request is automatically checked for breaking changes to the OpenAPI 
 
 ---
 
+## Recent Changes
+
+### GET /streams/summary — Per-Token Breakdown (v1.x)
+
+The `/streams/summary` endpoint response now includes an optional `byToken` field for each status group, providing per-token counts and totals. This is a **non-breaking change** because the new field is optional and clients can safely ignore it.
+
+**Before:**
+```json
+{
+  "pending": {
+    "count": 10,
+    "totalAmount": "1000000",
+    "withdrawn": "0"
+  }
+}
+```
+
+**After:**
+```json
+{
+  "pending": {
+    "count": 10,
+    "totalAmount": "1000000",
+    "withdrawn": "0",
+    "byToken": {
+      "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7": {
+        "count": 7,
+        "totalAmount": "700000",
+        "withdrawn": "0"
+      },
+      "CAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA": {
+        "count": 3,
+        "totalAmount": "300000",
+        "withdrawn": "0"
+      }
+    }
+  }
+}
+```
+
+**Migration**: No action required. Existing clients continue to work. Clients can optionally use the new `byToken` field to display per-token details.
+
+---
+
+## Automated Breaking Change Detection in CI
+
+---
+
 ## Communication and Deprecation Process
 
 When a breaking change is deemed necessary:
@@ -81,6 +133,10 @@ When a breaking change is deemed necessary:
 
 3. **Changelog Documentation**:
    - Every release includes a detailed list of additions, changes, fixes, and migration guides in `CHANGELOG.md`.
+
+### Token Total Aliases
+
+For `GET /v1/tokens`, `totalStreamed` is the canonical field. The `totalAmount` and `total` aliases are deprecated and will be removed on **2027-06-01**. Clients should migrate to `totalStreamed` before that date.
 
 ---
 
@@ -99,3 +155,5 @@ To migrate from the deprecated unversioned endpoints to the stable `/v1` API:
 3. **No schema changes**: The response schemas, query parameters, and headers are identical between unversioned and `/v1` endpoints during the transition period.
 
 4. **Timeline**: Unversioned endpoints will be removed in the next major version (v2.0.0). Plan your migration accordingly.
+
+- See [Client Migration Guide: `reference`, `chainCreatedAt`, and History Events](reference-and-creation-time-migration.md) for additive field changes and nullable backfill behavior.

@@ -109,6 +109,9 @@ export interface StreamFilter {
   createdBeforeLedger?: number;
   startsAfter?: bigint;
   startsBefore?: bigint;
+  // Strict bounds on endTime, in Unix seconds (#915).
+  endsAfter?: bigint;
+  endsBefore?: bigint;
   reference?: Uint8Array;
   sortKey?: SortKey;
   sortDirection?: SortDirection;
@@ -530,6 +533,21 @@ function whereFromFilter(filter: StreamFilter, now?: bigint): Prisma.StreamWhere
     };
   }
 
+  // The end-time range goes into AND so the status predicates assigned below,
+  // which also constrain endTime, add to it instead of replacing it (#915).
+  if (filter.endsAfter !== undefined || filter.endsBefore !== undefined) {
+    const existing = where.AND === undefined ? [] : Array.isArray(where.AND) ? where.AND : [where.AND];
+    where.AND = [
+      ...existing,
+      {
+        endTime: {
+          ...(filter.endsAfter === undefined ? {} : { gt: filter.endsAfter }),
+          ...(filter.endsBefore === undefined ? {} : { lt: filter.endsBefore }),
+        },
+      },
+    ];
+  }
+
   // Apply status filter using the same predicates as the summary endpoint
   if (filter.status && now !== undefined) {
     const statusFilter = statusWhereFilter(filter.status, now);
@@ -658,6 +676,41 @@ export async function aggregateStreams(where: Prisma.StreamWhereInput): Promise<
   });
 }
 
+export interface StreamAggregateByToken {
+  [token: string]: {
+    count: number;
+    totalAmount: Prisma.Decimal;
+    withdrawn: Prisma.Decimal;
+  };
+}
+
+// Aggregates streams grouped by token within a given status.
+// Returns a map keyed by token address with count and totals for each token.
+export async function aggregateStreamsByToken(
+  where: Prisma.StreamWhereInput,
+): Promise<StreamAggregateByToken> {
+  return measureRepositoryCall("aggregateStreamsByToken", async () => {
+    const rows = await withQueryTimeout(
+      prisma.stream.groupBy({
+        by: ["token"],
+        where,
+        _count: { streamId: true },
+        _sum: { totalAmount: true, withdrawn: true },
+      }),
+    );
+
+    const result: StreamAggregateByToken = {};
+    for (const row of rows) {
+      result[row.token] = {
+        count: row._count.streamId,
+        totalAmount: row._sum.totalAmount ?? new Prisma.Decimal(0),
+        withdrawn: row._sum.withdrawn ?? new Prisma.Decimal(0),
+      };
+    }
+    return result;
+  });
+}
+
 export interface TokenSummary {
   token: string;
   count: number;
@@ -669,11 +722,24 @@ export interface TokenSummary {
 // Groups streams by token and returns the distinct tokens with stream count
 // and total streamed amount, including completed and cancelled streams. The
 // sums run in Postgres over decimal columns so amounts stay exact.
-export async function listTokens(): Promise<TokenSummary[]> {
+export interface TokenFilter {
+  sender?: string;
+  recipient?: string;
+}
+
+export async function listTokens(filter: TokenFilter = {}): Promise<TokenSummary[]> {
   return measureRepositoryCall("listTokens", async () => {
   const groups = await withQueryTimeout(
     prisma.stream.groupBy({
       by: ["token"],
+      ...(filter.sender === undefined && filter.recipient === undefined
+        ? {}
+        : {
+            where: {
+              ...(filter.sender === undefined ? {} : { sender: filter.sender }),
+              ...(filter.recipient === undefined ? {} : { recipient: filter.recipient }),
+            },
+          }),
       _count: { streamId: true },
       _sum: { totalAmount: true },
       orderBy: { token: "asc" },

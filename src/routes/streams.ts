@@ -7,12 +7,17 @@ import type { FastifyInstance } from "fastify";
 import { createHash } from "node:crypto";
 import type { Stream } from "@prisma/client";
 
-import { DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS } from "../config.js";
+import {
+  DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS,
+  DEFAULT_TOKEN_LIST_CACHE_TTL_MS,
+} from "../config.js";
 import {
   ACCOUNT_STREAM_SUMMARY_SCHEMA_ID,
   ACCOUNT_SUMMARY_RESPONSE_SCHEMA_ID,
+  ACCOUNT_EVENT_FEED_RESPONSE_SCHEMA_ID,
   accountStreamSummarySchema,
   accountSummaryResponseSchema,
+  accountEventFeedResponseSchema,
   apiErrorSchema,
   ERROR_SCHEMA_ID,
   streamEventHistoryResponseSchema,
@@ -215,6 +220,7 @@ function summarizeAccountStreams(streams: Stream[], now: bigint) {
 
 export type StreamRoutesOptions = {
   summaryCacheTtlMs?: number;
+  tokenListCacheTtlMs?: number;
 };
 
 export async function streamRoutes(
@@ -250,6 +256,9 @@ export async function streamRoutes(
   if (!app.getSchema(ACCOUNT_SUMMARY_RESPONSE_SCHEMA_ID)) {
     app.addSchema(accountSummaryResponseSchema);
   }
+  if (!app.getSchema(ACCOUNT_EVENT_FEED_RESPONSE_SCHEMA_ID)) {
+    app.addSchema(accountEventFeedResponseSchema);
+  }
   if (!app.getSchema(STREAM_SCHEDULE_RESPONSE_SCHEMA_ID)) {
     app.addSchema(streamScheduleResponseSchema);
   }
@@ -259,9 +268,10 @@ export async function streamRoutes(
 
   registerListStreamsRoute(app);
   registerStreamSummaryRoute(app, summaryCacheTtlMs);
-  registerTokensRoute(app);
+  registerTokensRoute(app, tokenListCacheTtlMs);
   registerStreamEventsRoute(app);
   registerStreamDetailRoute(app);
   registerStreamScheduleRoute(app);
   registerAccountSummaryRoute(app);
+  registerAccountEventsRoute(app);
 }

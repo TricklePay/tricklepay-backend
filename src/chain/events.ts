@@ -195,7 +195,7 @@ export function decodeEvent(event: rpc.Api.EventResponse): StreamEvent | null {
     }
 
     const closedAt = toUnixSeconds(event.ledgerClosedAt);
-    if (typeof closedAt === "number" && Number.isNaN(closedAt)) {
+    if (closedAt === null) {
       throw new InvalidEventError(`event ledgerClosedAt is not parseable: ${event.ledgerClosedAt}`);
     }
 

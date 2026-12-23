@@ -3,9 +3,10 @@
 
 import type { FastifyInstance } from "fastify";
 
-import { createHash, timingSafeEqual } from "node:crypto";
-
 import { renderMetrics } from "../metrics.js";
+import { tokenMatches } from "../lib/token-compare.js";
+
+export { tokenMatches };
 
 // Serves all registered Prometheus metrics in the standard text exposition
 // format (text/plain; version=0.0.4). Scrape this endpoint from a Prometheus
@@ -19,16 +20,6 @@ import { renderMetrics } from "../metrics.js";
 export interface MetricsOptions {
   /** Shared secret required on /metrics. Unset keeps the endpoint open. */
   token?: string;
-}
-
-// Compares two secrets in constant time. Both inputs are hashed to a fixed
-// 32-byte digest first so the comparison never short-circuits on a length
-// difference (timingSafeEqual throws on unequal buffer lengths, and comparing
-// raw strings with `===` leaks a timing signal).
-export function tokenMatches(provided: string, expected: string): boolean {
-  const providedDigest = createHash("sha256").update(provided).digest();
-  const expectedDigest = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(providedDigest, expectedDigest);
 }
 
 export async function metricsRoutes(

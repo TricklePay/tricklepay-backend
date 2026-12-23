@@ -32,6 +32,9 @@ Stores the current state of each token vesting stream as seen on-chain.
   * `[recipient, streamId(sort: Desc)]` - Optimized querying for streams received by an address.
   * `[token, streamId(sort: Desc)]` - Optimized querying by token asset.
   * `[reference]` - Equals lookups by external reference.
+  * `[createdLedger, streamId(sort: Desc)]` - Optimized sorting and range filtering by creation ledger height.
+  * `[startTime, streamId(sort: Desc)]` - Optimized sorting and range filtering by stream start time.
+  * `[endTime, streamId(sort: Desc)]` - Optimized sorting by end time and status filters that bound `endTime` (completed: `endTime ≤ now`, streaming: `endTime > now`).
 
 ---
 

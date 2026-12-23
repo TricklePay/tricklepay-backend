@@ -24,6 +24,22 @@ const DEFAULT_RPC_URLS: Record<string, string> = {
   mainnet: "https://mainnet.sorobanrpc.com",
 };
 
+/** Shortest ADMIN_TOKEN accepted; a short token is trivial to guess. */
+export const MIN_ADMIN_TOKEN_LENGTH = 32;
+
+// ADMIN_TOKEN is optional: unset or blank disables the admin endpoints. A set
+// value must be long enough that it cannot be guessed.
+function adminTokenSetting(): string | undefined {
+  const token = process.env.ADMIN_TOKEN?.trim();
+  if (!token) return undefined;
+  if (token.length < MIN_ADMIN_TOKEN_LENGTH) {
+    throw new Error(
+      `ADMIN_TOKEN must be at least ${MIN_ADMIN_TOKEN_LENGTH} characters (got ${token.length}); generate one with \`openssl rand -hex 32\``,
+    );
+  }
+  return token;
+}
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value || value.trim() === "") {
@@ -60,6 +76,17 @@ function integer(name: string, fallback: number): number {
     throw new Error(`Environment variable ${name} must be a non-negative integer`);
   }
   return parsed;
+}
+
+// IPv6 clients are rate limited per network prefix (#886); 1-128 bits.
+export const DEFAULT_RATE_LIMIT_IPV6_PREFIX = 64;
+
+function ipv6PrefixSetting(): number {
+  const value = integer("RATE_LIMIT_IPV6_PREFIX", DEFAULT_RATE_LIMIT_IPV6_PREFIX);
+  if (value < 1 || value > 128) {
+    throw new Error("RATE_LIMIT_IPV6_PREFIX must be between 1 and 128");
+  }
+  return value;
 }
 
 // Rate limits and their windows must be positive; zero would either reject
@@ -106,6 +133,7 @@ export const DEFAULT_LAG_WARN_LEDGERS = 1000;
 
 // Summary aggregates are expensive and commonly polled, so cache them briefly.
 export const DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS = 2_000;
+export const DEFAULT_TOKEN_LIST_CACHE_TTL_MS = 2_000;
 
 // Default maximum allowed staleness for the indexer position reported by /ready.
 // 0 means disabled (no staleness check).
@@ -141,6 +169,12 @@ export const DEFAULT_READINESS_RETRY_AFTER_SECONDS = 5;
 // responses are left alone, since the encoding overhead would outweigh the
 // saving. Used by server.ts when registering @fastify/compress.
 export const DEFAULT_COMPRESSION_THRESHOLD_BYTES = 1024;
+
+// Default pruning job interval in milliseconds. 0 means disabled (off by default).
+export const DEFAULT_PRUNE_INTERVAL_MS = 0;
+
+// Default retention age for the pruning job. Applies only if pruneIntervalMs > 0.
+export const DEFAULT_PRUNE_RETENTION_AGE = "30d";
 
 function positiveInteger(name: string, fallback: number, min: number): number {
   const raw = process.env[name];
@@ -279,6 +313,7 @@ export interface Config {
   readonly network: string;
   readonly networkPassphrase: string;
   readonly rpcUrl: string;
+  readonly fallbackRpcUrls: readonly string[];
   readonly contractId: string;
   readonly pollIntervalMs: number;
   readonly startLedger: number;
@@ -287,6 +322,7 @@ export interface Config {
   // Lag in ledgers above which the indexer logs a warning. 0 disables it.
   readonly lagWarnLedgers: number;
   readonly summaryCacheTtlMs: number;
+  readonly tokenListCacheTtlMs: number;
   readonly bodyLimit: number;
   readonly queryStringLimit: number;
   readonly compressionThresholdBytes: number;
@@ -304,6 +340,8 @@ export interface Config {
   readonly rateLimitSummaryWindowMs?: number;
   readonly readyMaxStalenessMs: number;
   readonly rateLimitAllowlist: readonly string[];
+  // Leading bits of an IPv6 client address that form its rate-limit key (#886).
+  readonly rateLimitIpv6Prefix?: number;
   readonly maxTrackedRateLimitClients?: number;
   readonly readinessRetryAfterSeconds: number;
   // Optional bearer token for the metrics endpoint. When set, /metrics requires
@@ -315,6 +353,11 @@ export interface Config {
   // Whether to serve the interactive Swagger UI at /docs. When false, only
   // /docs/json and /docs/yaml are available. Default: true.
   readonly enableDocsUi: boolean;
+  // In-process pruning interval in milliseconds. 0 disables pruning. Default: 0 (disabled).
+  readonly pruneIntervalMs: number;
+  // Retention age for the in-process pruning job, e.g. "30d", "24h", "60" (defaults to days).
+  // Only used if pruneIntervalMs > 0.
+  readonly pruneRetentionAge: string;
 }
 
 export function loadConfig(): Config {
@@ -326,6 +369,19 @@ export function loadConfig(): Config {
 
   const rpcUrl = optional("SOROBAN_RPC_URL", DEFAULT_RPC_URLS[network]);
   validateRpcUrl(rpcUrl);
+
+  // Parse fallback RPC URLs: comma or space-separated list.
+  const fallbackRpcUrlsRaw = process.env.SOROBAN_RPC_FALLBACK_URLS?.trim() || "";
+  const fallbackRpcUrls = fallbackRpcUrlsRaw
+    ? fallbackRpcUrlsRaw
+        .split(/[,\s]+/)
+        .map((url) => url.trim())
+        .filter((url) => url.length > 0)
+    : [];
+  // Validate each fallback URL.
+  for (const fallbackUrl of fallbackRpcUrls) {
+    validateRpcUrl(fallbackUrl);
+  }
 
   const contractId = required("STREAM_CONTRACT_ID");
   validateContractId(contractId);
@@ -366,6 +422,7 @@ export function loadConfig(): Config {
     network,
     networkPassphrase,
     rpcUrl,
+    fallbackRpcUrls: fallbackRpcUrls,
     contractId,
     pollIntervalMs: positiveInteger("INDEXER_POLL_INTERVAL_MS", 5000, MIN_POLL_INTERVAL_MS),
     startLedger: integer("INDEXER_START_LEDGER", 0),
@@ -383,6 +440,10 @@ export function loadConfig(): Config {
     summaryCacheTtlMs: integer(
       "STREAM_SUMMARY_CACHE_TTL_MS",
       DEFAULT_STREAM_SUMMARY_CACHE_TTL_MS,
+    ),
+    tokenListCacheTtlMs: integer(
+      "TOKEN_LIST_CACHE_TTL_MS",
+      DEFAULT_TOKEN_LIST_CACHE_TTL_MS,
     ),
     bodyLimit,
     queryStringLimit,
@@ -422,12 +483,16 @@ export function loadConfig(): Config {
     readyMaxStalenessMs: integer("READY_MAX_STALENESS_MS", DEFAULT_READY_MAX_STALENESS_MS),
     // Addresses that bypass the rate limiter entirely (#allowlist).
     rateLimitAllowlist: parseAllowlist(process.env.RATE_LIMIT_ALLOWLIST),
+    rateLimitIpv6Prefix: ipv6PrefixSetting(),
     readinessRetryAfterSeconds,
     // An empty value means "no token", preserving the unauthenticated default.
     metricsToken: process.env.METRICS_TOKEN?.trim() || undefined,
-    adminToken: process.env.ADMIN_TOKEN?.trim() || undefined,
+    adminToken: adminTokenSetting(),
     // The UI is on by default; ENABLE_DOCS_UI=false serves only the spec.
     enableDocsUi: boolean("ENABLE_DOCS_UI", true),
+    // Prune job settings. 0 means disabled; a positive value enables the job.
+    pruneIntervalMs: integer("PRUNE_INTERVAL_MS", DEFAULT_PRUNE_INTERVAL_MS),
+    pruneRetentionAge: optional("PRUNE_RETENTION_AGE", DEFAULT_PRUNE_RETENTION_AGE),
   };
 }
 
@@ -497,6 +562,7 @@ export function describeConfig(config: Config): LoggedConfig {
     network: config.network,
     networkPassphrase: config.networkPassphrase,
     rpcUrl: config.rpcUrl,
+    fallbackRpcUrls: config.fallbackRpcUrls,
     contractId: config.contractId,
     pollIntervalMs: config.pollIntervalMs,
     startLedger: config.startLedger,
@@ -504,6 +570,7 @@ export function describeConfig(config: Config): LoggedConfig {
     maxPagesPerTick: config.maxPagesPerTick,
     lagWarnLedgers: config.lagWarnLedgers,
     summaryCacheTtlMs: config.summaryCacheTtlMs,
+    tokenListCacheTtlMs: config.tokenListCacheTtlMs,
     bodyLimit: config.bodyLimit,
     queryStringLimit: config.queryStringLimit,
     compressionThresholdBytes: config.compressionThresholdBytes,
@@ -519,6 +586,7 @@ export function describeConfig(config: Config): LoggedConfig {
     rateLimitSummaryWindowMs: config.rateLimitSummaryWindowMs,
     readyMaxStalenessMs: config.readyMaxStalenessMs,
     rateLimitAllowlist: config.rateLimitAllowlist,
+    rateLimitIpv6Prefix: config.rateLimitIpv6Prefix,
     maxTrackedRateLimitClients: config.maxTrackedRateLimitClients,
     // Never log the secret itself, only whether one is configured.
     metricsToken: config.metricsToken ? "[redacted]" : undefined,
