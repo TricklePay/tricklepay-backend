@@ -8,12 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `GET /tokens` is paginated with `limit` and `cursor` and now returns `{ tokens, limit, nextCursor }` instead of a bare array. The `outcome` label of the events-applied metric is bounded to the known apply outcomes.
 - API root endpoint listings now derive from registered routes, failed-event replay rotates past repeatedly unreplayable rows, and replay failure-count semantics are documented.
 - Stream update SSE events now derive views from the event's stream row instead of querying per viewer, and heartbeat failures or destroyed sockets close and release the connection (#846, #845).
 - Documentation links now point to the `TricklePay/docs` repository.
 - `totalAmount` is the canonical amount total in account summaries, `/streams/summary`, and `/tokens`. The `total` amount field in account summaries and `/tokens` is deprecated; it remains through at least one minor release and is planned for removal in v2. Clients should switch to `totalAmount`.
 
 ### Added
+- A separate `updates` rate-limit group for `GET /streams/:id/updates` (`RATE_LIMIT_UPDATES_MAX`, `RATE_LIMIT_UPDATES_WINDOW_MS`), and `fromLedger` / `toLedger` filters on `GET /streams/:id/events`.
 - Initial entry capturing the current public API and operational baseline.
 - CI builds and health-checks the container image for `linux/arm64` under QEMU on lockfile/Dockerfile changes and weekly, sharing the amd64 BuildKit cache (#872).
 - Architecture overview in `docs/architecture.md` covering the poller, database tables, event bus, and API routes, with design documents marked Implemented or Proposed in the docs index (#861, #866).
