@@ -15,30 +15,7 @@ import {
   MAX_SSE_CONNECTIONS,
 } from "../lib/sse-limits.js";
 import { toView } from "../lib/stream-view.js";
-import { applyRequestIdHeader } from "../request-id-hook.js";
-import {
-  rateLimitedResponseSchema,
-  RATE_LIMITED_RESPONSE_SCHEMA_ID,
-  serverErrorResponseSchema,
-  SERVER_ERROR_RESPONSE_SCHEMA_ID,
-} from "../schema.js";
-
-const MAX_UINT64 = 18446744073709551615n;
-
-function parseStreamId(raw: string | undefined): bigint | null {
-  if (raw === undefined) return null;
-
-  const value = raw.trim();
-  if (value.length === 0 || !/^\d+$/.test(value)) return null;
-
-  try {
-    const parsed = BigInt(value);
-    if (parsed < 0n || parsed > MAX_UINT64) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
+import { parseStreamId } from "../lib/stream-id.js";
 
 export interface StreamUpdateRoutesOptions {
   /** Maximum concurrent SSE connections per process. */

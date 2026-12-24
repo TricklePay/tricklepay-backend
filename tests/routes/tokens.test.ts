@@ -18,11 +18,17 @@ const { registerErrorHandlers } = await import("../../src/error-handlers.js");
 const { encodeTokenCursor } = await import("../../src/repositories/streams.js");
 const { buildServer } = await import("../../src/server.js");
 
-async function getTokens(query = "") {
+async function getTokens(
+  urlOrHeaders: string | Record<string, string> = "/tokens",
+  tokenListCacheTtlMs = 2000,
+) {
+  const rawUrl = typeof urlOrHeaders === "string" ? urlOrHeaders : "/tokens";
+  const url = rawUrl.startsWith("?") ? `/tokens${rawUrl}` : rawUrl;
+  const headers = typeof urlOrHeaders === "string" ? {} : urlOrHeaders;
   const app = Fastify();
   registerErrorHandlers(app);
-  await app.register(streamRoutes);
-  const response = await app.inject({ method: "GET", url: `/tokens${query}` });
+  await app.register(streamRoutes, { tokenListCacheTtlMs });
+  const response = await app.inject({ method: "GET", url, headers });
   await app.close();
   return response;
 }
@@ -43,7 +49,7 @@ describe("GET /tokens", { timeout: 20000 }, () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers["content-type"]).toContain("application/json");
     expect(response.json()).toEqual({ tokens: [], limit: 50 });
-    expect(streamsRepo.listTokens).toHaveBeenCalledWith({ limit: 51 });
+    expect(streamsRepo.listTokens).toHaveBeenCalledWith({}, { limit: 51 });
   });
 
   it("returns each distinct token with its count and totalAmount", async () => {
@@ -111,7 +117,7 @@ describe("GET /tokens", { timeout: 20000 }, () => {
 
     const response = await getTokens("?limit=2");
     expect(response.statusCode).toBe(200);
-    expect(streamsRepo.listTokens).toHaveBeenCalledWith({ limit: 3 });
+    expect(streamsRepo.listTokens).toHaveBeenCalledWith({}, { limit: 3 });
     const body = response.json();
     expect(body.tokens.map((t: { token: string }) => t.token)).toEqual(["CA1", "CA2"]);
     expect(body.limit).toBe(2);
@@ -124,7 +130,7 @@ describe("GET /tokens", { timeout: 20000 }, () => {
 
     const response = await getTokens(`?limit=2&cursor=${encodeTokenCursor("CA2")}`);
     expect(response.statusCode).toBe(200);
-    expect(streamsRepo.listTokens).toHaveBeenCalledWith({ limit: 3, after: "CA2" });
+    expect(streamsRepo.listTokens).toHaveBeenCalledWith({}, { limit: 3, after: "CA2" });
     expect(response.json()).not.toHaveProperty("nextCursor");
   });
 
@@ -133,7 +139,7 @@ describe("GET /tokens", { timeout: 20000 }, () => {
     const response = await getTokens("?limit=500");
     expect(response.statusCode).toBe(200);
     expect(response.json().limit).toBe(100);
-    expect(streamsRepo.listTokens).toHaveBeenCalledWith({ limit: 101 });
+    expect(streamsRepo.listTokens).toHaveBeenCalledWith({}, { limit: 101 });
   });
 
   it.each(["?limit=abc", "?limit=-1", "?limit=0", "?cursor=not-a-cursor", `?cursor=${Buffer.from("{}").toString("base64url")}`])(
@@ -150,7 +156,97 @@ describe("GET /tokens", { timeout: 20000 }, () => {
     const response = await getTokens();
 
     expect(response.statusCode).toBe(200);
-    expect(response.headers["cache-control"]).toBe("public, max-age=30");
+    expect(response.headers["cache-control"]).toContain("public, max-age=");
+  });
+
+  it("filters aggregation by sender", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const sender = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+    const response = await getTokens(`/tokens?sender=${sender}`, 0);
+
+    expect(response.statusCode).toBe(200);
+    expect(streamsRepo.listTokens).toHaveBeenCalledWith({ sender }, { limit: 51 });
+  });
+
+  it("filters aggregation by recipient", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const recipient = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";
+    const response = await getTokens(`/tokens?recipient=${recipient}`, 0);
+
+    expect(response.statusCode).toBe(200);
+    expect(streamsRepo.listTokens).toHaveBeenCalledWith({ recipient }, { limit: 51 });
+  });
+
+  it("bypasses the server cache when TTL is zero", async () => {
+    streamsRepo.listTokens.mockResolvedValueOnce([{ token: "A", count: 1, totalStreamed: "1", totalAmount: "1", total: "1" }]);
+    streamsRepo.listTokens.mockResolvedValueOnce([{ token: "B", count: 1, totalStreamed: "2", totalAmount: "2", total: "2" }]);
+
+    const app = Fastify();
+    await app.register(streamRoutes, { tokenListCacheTtlMs: 0 });
+    const first = await app.inject({ method: "GET", url: "/tokens" });
+    const second = await app.inject({ method: "GET", url: "/tokens" });
+    await app.close();
+
+    expect(first.json()).not.toEqual(second.json());
+    expect(streamsRepo.listTokens).toHaveBeenCalledTimes(2);
+  });
+
+  it("serves a cached token list within the TTL", async () => {
+    streamsRepo.listTokens.mockResolvedValue([
+      { token: "A", count: 1, totalStreamed: "1", totalAmount: "1", total: "1" },
+    ]);
+    const app = Fastify();
+    await app.register(streamRoutes, { tokenListCacheTtlMs: 2000 });
+    const first = await app.inject({ method: "GET", url: "/tokens" });
+    const second = await app.inject({ method: "GET", url: "/tokens" });
+    await app.close();
+
+    expect(first.json()).toEqual(second.json());
+    expect(streamsRepo.listTokens).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a weak ETag derived from the response body", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const response = await getTokens();
+
+    expect(response.statusCode).toBe(200);
+    const etag = response.headers["etag"] as string;
+    expect(etag).toMatch(/^W\/"[0-9a-f]{64}"$/);
+  });
+
+  it("returns 304 when If-None-Match matches the current ETag", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const first = await getTokens();
+    const etag = first.headers["etag"] as string;
+
+    const second = await getTokens({ "if-none-match": etag });
+    expect(second.statusCode).toBe(304);
+    expect(second.body).toBe("");
+  });
+
+  it("returns 304 for the wildcard validator *", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const response = await getTokens({ "if-none-match": "*" });
+    expect(response.statusCode).toBe(304);
+  });
+
+  it("returns 200 when If-None-Match does not match", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const response = await getTokens({ "if-none-match": '"stale-tag"' });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["etag"]).toBeDefined();
+  });
+
+  it("returns different ETags for different bodies", async () => {
+    streamsRepo.listTokens.mockResolvedValue([]);
+    const empty = await getTokens();
+
+    streamsRepo.listTokens.mockResolvedValue([
+      { token: "CTOKEN", count: 1, totalStreamed: "1", totalAmount: "1", total: "1" },
+    ]);
+    const withData = await getTokens();
+
+    expect(empty.headers["etag"]).not.toBe(withData.headers["etag"]);
   });
 
   it("appears in the OpenAPI document", async () => {

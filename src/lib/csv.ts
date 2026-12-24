@@ -17,6 +17,9 @@ export const STREAM_CSV_COLUMNS = [
   "cancelledAt",
   "progress",
   "status",
+  "updatedLedger",
+  "chainCreatedAt",
+  "reference",
 ] as const;
 
 export type StreamCsvColumn = (typeof STREAM_CSV_COLUMNS)[number];

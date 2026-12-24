@@ -72,11 +72,11 @@ function seedData(): Prisma.StreamCreateManyInput[] {
       token: TOKENS[i % TOKENS.length],
       totalAmount: new Prisma.Decimal(1_000_000 + i),
       withdrawn: new Prisma.Decimal(0),
-      startTime: 1_735_689_600n,
-      endTime: 1_767_225_600n,
+      startTime: 1_735_689_600n + BigInt(i * 60),
+      endTime: 1_767_225_600n + BigInt(i * 3600),
       cliffTime: 1_740_000_000n,
       cancelled: i % 10 === 0,
-      createdLedger: 56_000_000,
+      createdLedger: 56_000_000 + i,
       updatedLedger: 56_000_000,
       lastEventId: `query-plan-${i}`,
       reference: streamId === TARGET_ID
@@ -104,11 +104,11 @@ function parseParams(raw: string, filter: StreamFilter): unknown[] {
   );
 }
 
-async function explainFor(filter: StreamFilter) {
+async function explainFor(filter: StreamFilter, now?: bigint) {
   captured = undefined;
   capturing = true;
   try {
-    await listStreams(filter);
+    await listStreams(filter, now);
   } finally {
     capturing = false;
   }
@@ -170,9 +170,14 @@ afterAll(async () => {
 });
 
 describe("stream list query plans", () => {
+  // A clock that puts half the seed rows in "completed" state (endTime in the past).
+  // Seed endTime = 1_767_225_600 + i*3600, so rows 0..4999 end before NOW_FOR_STATUS.
+  const NOW_FOR_STATUS = 1_767_225_600n + BigInt(5_000 * 3600);
+
   const cases: Array<{
     name: string;
     filter: StreamFilter;
+    now?: bigint;
     expectedIndex: string;
   }> = [
     {
@@ -233,13 +238,39 @@ describe("stream list query plans", () => {
       filter: { reference: new Uint8Array(TARGET_REFERENCE), limit: 50 },
       expectedIndex: "Stream_reference_idx",
     },
+    {
+      name: "unfiltered list ordered by endTime desc",
+      filter: { limit: 50, sortKey: "endTime" },
+      expectedIndex: "Stream_endTime_streamId_idx",
+    },
+    {
+      name: "unfiltered list ordered by endTime asc",
+      filter: { limit: 50, sortKey: "endTime", sortDirection: "asc" },
+      expectedIndex: "Stream_endTime_streamId_idx",
+    },
+    {
+      name: "unfiltered list ordered by createdLedger desc",
+      filter: { limit: 50, sortKey: "createdLedger" },
+      expectedIndex: "Stream_createdLedger_streamId_idx",
+    },
+    {
+      name: "unfiltered list ordered by createdLedger asc",
+      filter: { limit: 50, sortKey: "createdLedger", sortDirection: "asc" },
+      expectedIndex: "Stream_createdLedger_streamId_idx",
+    },
+    {
+      name: "status=completed filter (endTime lte now)",
+      filter: { limit: 50, status: "completed" },
+      now: NOW_FOR_STATUS,
+      expectedIndex: "Stream_endTime_streamId_idx",
+    },
   ];
 
-  for (const { name, filter, expectedIndex } of cases) {
+  for (const { name, filter, now, expectedIndex } of cases) {
     it(`${name} uses ${expectedIndex}`, async () => {
       if (!enabled) return;
 
-      const { root, report } = await explainFor(filter);
+      const { root, report } = await explainFor(filter, now);
       const nodes = planNodes(root);
       const nodeTypes = nodes.map((node) => node["Node Type"]);
       const indexNames = nodes

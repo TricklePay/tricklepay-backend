@@ -82,6 +82,7 @@ const config: Config = {
   trustedProxies: [],
   rateLimitAllowlist: [],
   summaryCacheTtlMs: 2000,
+  tokenListCacheTtlMs: 2000,
   readinessRetryAfterSeconds: 5,
   readyMaxStalenessMs: 0,
   enableDocsUi: true,
@@ -460,11 +461,14 @@ describe("Poller", () => {
   // Uses a realistic interval so the doubling is observable (the shared config
   // uses pollIntervalMs 0, which would collapse every delay to 0).
   const backoffConfig = { ...config, pollIntervalMs: 1000, maxBackoffMs: 7000 };
+  // A deterministic random returning 0.5 produces zero jitter (0.5×(0.5-0.5)=0),
+  // so exact delay values can be asserted without dealing with randomness.
+  const noJitter = () => 0.5;
 
   it("increases the retry delay with consecutive failures and respects the ceiling", async () => {
     // Timing decisions are checked without sleeping by reading the computed
     // delay directly. 1000ms base, doubling each failure, capped at 7000ms.
-    const poller = new Poller(server, backoffConfig, log);
+    const poller = new Poller(server, backoffConfig, log, noJitter);
 
     (poller as any).consecutiveFailures = 0;
     expect((poller as any).backoffDelay()).toBe(1000);
@@ -478,11 +482,32 @@ describe("Poller", () => {
     expect((poller as any).backoffDelay()).toBe(7000); // still capped
   });
 
+  it("applies jitter in the range [0.75×base, 1.25×base)", () => {
+    // random()=0 → jitter = 0.5×(0-0.5)×base = -0.25×base → 0.75×base
+    // random()=1 → jitter = 0.5×(1-0.5)×base = +0.25×base → 1.25×base (rounded)
+    const poller0 = new Poller(server, backoffConfig, log, () => 0);
+    const poller1 = new Poller(server, backoffConfig, log, () => 1 - Number.EPSILON);
+    (poller0 as any).consecutiveFailures = 1; // base = 2000
+    (poller1 as any).consecutiveFailures = 1;
+    const low = (poller0 as any).backoffDelay() as number;
+    const high = (poller1 as any).backoffDelay() as number;
+    expect(low).toBe(1500);  // 0.75 × 2000
+    expect(high).toBeLessThanOrEqual(2500); // ≤ 1.25 × 2000
+    expect(high).toBeGreaterThan(2000);
+  });
+
+  it("clamps jitter upswing to maxBackoffMs", () => {
+    // At the ceiling (base already = maxBackoffMs), adding +25% must not exceed the cap.
+    const poller = new Poller(server, backoffConfig, log, () => 1 - Number.EPSILON);
+    (poller as any).consecutiveFailures = 10; // base clamped to 7000
+    expect((poller as any).backoffDelay()).toBe(7000);
+  });
+
   it("resets the delay to the normal interval after a successful poll", async () => {
     // A single successful tick must clear the failure streak so the next
     // wait returns to the normal interval, not the backed-off one. Driving
     // start() (which owns the reset) with a stop-on-save keeps it fast.
-    const poller = new Poller(server, backoffConfig, log);
+    const poller = new Poller(server, backoffConfig, log, noJitter);
     (poller as any).consecutiveFailures = 4;
 
     chain.getContractEvents.mockResolvedValue(pageOf(captured.events));
@@ -501,7 +526,7 @@ describe("Poller", () => {
     // Drive start() (which owns the increment) and stop after the first tick.
     chain.getContractEvents.mockRejectedValue(new Error("rpc unavailable"));
 
-    const poller = new Poller(server, backoffConfig, log);
+    const poller = new Poller(server, backoffConfig, log, noJitter);
     const tick = (poller as any).tick.bind(poller);
     (poller as any).tick = async (position: unknown) => {
       try {
@@ -869,6 +894,58 @@ describe("Poller", () => {
       await poller.tick(START);
 
       expect(lines.filter((l) => l.msg === LAG_WARNING)).toHaveLength(0);
+    });
+  });
+
+  describe("cancellable backoff sleep", () => {
+    it("stop() during a backoff sleep resolves start() without waiting for the full delay", async () => {
+      vi.useFakeTimers();
+      try {
+        const BACKOFF_MS = 30_000;
+        const poller = new Poller(server, { ...config, pollIntervalMs: BACKOFF_MS }, log);
+
+        // The first getContractEvents call succeeds and triggers saveIndexerPosition,
+        // which we use to call stop() while the poller is mid-sleep between ticks.
+        let savedOnce = false;
+        indexerState.saveIndexerPosition.mockImplementation(async () => {
+          if (!savedOnce) {
+            savedOnce = true;
+            // stop() must immediately cancel the in-flight sleep; without the fix
+            // the poller would sit inside sleep() for the full BACKOFF_MS.
+            poller.stop();
+          }
+        });
+
+        chain.getContractEvents.mockResolvedValue(pageOf([]));
+
+        // start() is running in the background; it will sleep after the first tick.
+        const startPromise = poller.start();
+
+        // The first tick is synchronous (pollIntervalMs is the sleep duration, not a
+        // delay before the first tick). Let it complete, which triggers saveIndexerPosition
+        // which calls stop(), which should cancel the subsequent sleep.
+        // With fake timers we just need to let pending microtasks drain.
+        await vi.advanceTimersByTimeAsync(0);
+
+        // If stop() correctly cancelled the sleep, startPromise resolves now
+        // without needing to advance the clock by BACKOFF_MS.
+        await startPromise;
+
+        // No timer should be left pending: the timeout was cleared by stop().
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stop() before any sleep is called still works (no pending timer)", async () => {
+      const poller = new Poller(server, config, log);
+      poller.stop();
+      // cancelBackoff is undefined — calling stop() again must not throw.
+      poller.stop();
+      // start() should return immediately because running is false from the start.
+      chain.getContractEvents.mockResolvedValue(pageOf([]));
+      await expect(poller.start()).resolves.toBeUndefined();
     });
   });
 });

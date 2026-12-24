@@ -2,7 +2,7 @@ import { rpc } from "@stellar/stellar-sdk";
 
 import { decodeEvent, InvalidEventError } from "../chain/events.js";
 
-import { EVENT_PAGE_LIMIT, getContractEvents, type EventPage } from "../chain/rpc.js";
+import { EVENT_PAGE_LIMIT, getContractEvents, type EventPage, createRpcServers } from "../chain/rpc.js";
 
 import { nowSeconds } from "../lib/time.js";
 
@@ -25,6 +25,8 @@ import {
   pagesFetched,
   pollErrors,
   rpcErrors,
+  indexerActiveRpcEndpoint,
+  indexerRpcSwitchoverCount,
 } from "../metrics.js";
 
 import {
@@ -89,14 +91,34 @@ export class Poller {
   // is logged when the lag crosses the threshold rather than on every page, so
   // a long backfill or a stall produces one line instead of one per tick.
   private lagWarned = false;
+  // Array of RPC servers: primary followed by fallbacks
+  private readonly rpcServers: rpc.Server[];
+  // Index of currently active server (0=primary, 1+=fallback)
+  private activeRpcIndex = 0;
+  // Consecutive failures on the current active server
+  private consecutiveRpcFailures = 0;
+  // Threshold for consecutive failures before rotating to next server
+  private readonly maxFailuresBeforeFallback = 5;
+  // Success count on current server before rotating back to primary
+  private successCountBeforeBackoff = 0;
+  private readonly successCountToRotateBack = 10;
+  // Resolves the in-flight backoff sleep immediately when stop() is called,
+  // so the loop exits without waiting out the full delay.
+  private cancelBackoff: (() => void) | undefined;
   private readonly log: Logger;
+  // Injectable random source so tests can produce deterministic delays.
+  private readonly random: () => number;
 
   constructor(
     private readonly server: rpc.Server,
     private readonly config: Config,
     logger: Logger,
+    random: () => number = Math.random,
   ) {
     this.log = logger.child({ module: "indexer" });
+    this.rpcServers = createRpcServers(config);
+    indexerActiveRpcEndpoint.set(0);
+    this.random = random;
   }
 
   // Whether the indexer has made progress. The readiness endpoint uses this to
@@ -136,7 +158,7 @@ export class Poller {
         const delay = this.backoffDelay();
         this.nextPollAtMs = Date.now() + delay;
         indexerNextPollAt.set(Math.floor(this.nextPollAtMs / 1000));
-        await sleep(delay);
+        await this.sleep(delay);
         this.nextPollAtMs = 0;
         indexerNextPollAt.set(0);
       }
@@ -170,7 +192,7 @@ export class Poller {
       const delay = this.backoffDelay();
       this.nextPollAtMs = Date.now() + delay;
       indexerNextPollAt.set(Math.floor(this.nextPollAtMs / 1000));
-      await sleep(delay);
+      await this.sleep(delay);
       // After waking, clear the next-poll timestamp so it is only set during
       // active backoff rather than lingering after the poll fires.
       this.nextPollAtMs = 0;
@@ -180,17 +202,66 @@ export class Poller {
 
   // Milliseconds to wait before the next poll, given how many failures have
   // happened in a row. Zero failures means the normal interval; each further
-  // failure doubles it, capped at maxBackoffMs.
+  // failure doubles the base, capped at maxBackoffMs. A random factor in the
+  // range [0.75, 1.25) is then applied so instances that fail together do not
+  // retry in lock-step against the same RPC endpoint.
   private backoffDelay(): number {
-    if (this.consecutiveFailures <= 0) return this.config.pollIntervalMs;
-    return Math.min(
-      this.config.pollIntervalMs * 2 ** this.consecutiveFailures,
-      this.config.maxBackoffMs,
-    );
+    const base = this.consecutiveFailures <= 0
+      ? this.config.pollIntervalMs
+      : Math.min(
+          this.config.pollIntervalMs * 2 ** this.consecutiveFailures,
+          this.config.maxBackoffMs,
+        );
+    // Jitter: uniform ±25 % of the base delay, so the actual delay is in
+    // [0.75 × base, 1.25 × base). The result is clamped to the ceiling so
+    // the jitter upswing never exceeds maxBackoffMs.
+    const jitter = base * 0.5 * (this.random() - 0.5);
+    return Math.min(Math.round(base + jitter), this.config.maxBackoffMs);
+  }
+
+  // Tracks an RPC failure and rotates to fallback endpoint if threshold reached.
+  private handleRpcFailure(): void {
+    this.consecutiveRpcFailures++;
+    // If we have fallbacks and hit the failure threshold, switch to next endpoint
+    if (this.consecutiveRpcFailures >= this.maxFailuresBeforeFallback && this.activeRpcIndex < this.rpcServers.length - 1) {
+      this.activeRpcIndex++;
+      indexerActiveRpcEndpoint.set(this.activeRpcIndex);
+      indexerRpcSwitchoverCount.inc();
+      this.consecutiveRpcFailures = 0;
+      this.successCountBeforeBackoff = 0;
+      this.log.warn(
+        { previousIndex: this.activeRpcIndex - 1, activeIndex: this.activeRpcIndex, rpcUrl: this.config.fallbackRpcUrls[this.activeRpcIndex - 1] || this.config.rpcUrl },
+        "switched to fallback RPC endpoint due to repeated failures",
+      );
+    }
+  }
+
+  // Tracks an RPC success and may rotate back to primary endpoint.
+  private handleRpcSuccess(): void {
+    this.consecutiveRpcFailures = 0;
+    // If we're on a fallback, track successes to rotate back to primary
+    if (this.activeRpcIndex > 0) {
+      this.successCountBeforeBackoff++;
+      if (this.successCountBeforeBackoff >= this.successCountToRotateBack) {
+        this.activeRpcIndex = 0;
+        indexerActiveRpcEndpoint.set(0);
+        this.successCountBeforeBackoff = 0;
+        this.log.info(
+          { previousIndex: 0, activeIndex: this.activeRpcIndex, rpcUrl: this.config.rpcUrl },
+          "rotated back to primary RPC endpoint after successful recovery",
+        );
+      }
+    }
+  }
+
+  // Returns the currently active RPC server.
+  private getActiveRpcServer(): rpc.Server {
+    return this.rpcServers[this.activeRpcIndex];
   }
 
   stop(): void {
     this.running = false;
+    this.cancelBackoff?.();
   }
 
   // Picks where to begin: a saved cursor takes precedence, then a configured
@@ -209,7 +280,7 @@ export class Poller {
       return { cursor: saved.cursor, lastLedger: saved.lastLedger };
     }
     if (this.config.startLedger > 0) {
-      const latest = await this.server.getLatestLedger();
+      const latest = await this.getActiveRpcServer().getLatestLedger();
       // Re-checked here because resolveStart runs again on a fresh state even
       // when startup already validated the value; both paths share the single
       // implementation in config.ts.
@@ -217,7 +288,7 @@ export class Poller {
       this.log.info({ ledger: this.config.startLedger }, "backfilling from configured ledger");
       return { startLedger: this.config.startLedger, lastLedger: this.config.startLedger - 1 };
     }
-    const latest = await this.server.getLatestLedger();
+    const latest = await this.getActiveRpcServer().getLatestLedger();
     this.log.info({ ledger: latest.sequence }, "starting from latest ledger");
     return { startLedger: latest.sequence, lastLedger: latest.sequence };
   }
@@ -245,9 +316,14 @@ export class Poller {
       let page: EventPage;
       const requestedCursor = current.cursor;
       try {
-        page = await getContractEvents(this.server, this.config.contractId, current);
+        page = await getContractEvents(this.getActiveRpcServer(), this.config.contractId, current);
+        this.handleRpcSuccess();
       } catch (err) {
-        rpcErrors.inc({ operation: "getContractEvents" });
+        const activeUrl = this.activeRpcIndex === 0 
+          ? this.config.rpcUrl 
+          : this.config.fallbackRpcUrls[this.activeRpcIndex - 1];
+        rpcErrors.inc({ operation: "getContractEvents", endpoint: activeUrl });
+        this.handleRpcFailure();
         throw err;
       }
 
@@ -453,8 +529,21 @@ export class Poller {
       );
     }
   }
-}
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  // Waits for the given number of milliseconds, but resolves early if stop()
+  // is called during the wait. When stop() fires cancelBackoff, the timer is
+  // cleared immediately so no handle is left pending after the loop exits.
+  private sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const id = setTimeout(() => {
+        this.cancelBackoff = undefined;
+        resolve();
+      }, ms);
+      this.cancelBackoff = () => {
+        clearTimeout(id);
+        this.cancelBackoff = undefined;
+        resolve();
+      };
+    });
+  }
 }

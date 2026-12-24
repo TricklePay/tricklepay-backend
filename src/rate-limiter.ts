@@ -14,9 +14,10 @@
 // client reconnecting in a loop is throttled separately and cannot exhaust
 // the default bucket shared by every other route.
 
+import { isIPv6 } from "node:net";
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { errorCodeForStatus } from "./error-redaction.js";
-import { sendError } from "./lib/response.js";
+import { rateLimitedTotal } from "./metrics.js";
 
 export type RouteGroup = "detail" | "list" | "summary" | "updates" | "default";
 
@@ -32,6 +33,54 @@ export interface RateLimiterConfig {
   maxTrackedClients: number;
   // Addresses that bypass rate limiting entirely.
   allowlist: readonly string[];
+  // IPv6 clients are grouped by this many leading bits (default 64) so one
+  // client cannot dodge its limit by rotating through the addresses of its
+  // prefix. IPv4 and IPv4-mapped IPv6 addresses are keyed by the full address.
+  ipv6PrefixLength?: number;
+}
+
+export const DEFAULT_IPV6_PREFIX_LENGTH = 64;
+
+/** Expands an IPv6 address (no zone id) into its 8 hextets, or null if it is not one. */
+function ipv6Hextets(ip: string): number[] | null {
+  let address = ip;
+  // An embedded IPv4 tail (e.g. ::ffff:1.2.3.4) becomes two hextets.
+  const v4 = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(address);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number);
+    address = `${address.slice(0, v4.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = address.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 0) return null;
+  const parts = [...head, ...Array<string>(halves.length === 2 ? missing : 0).fill("0"), ...tail];
+  const hextets = parts.map((p) => Number.parseInt(p, 16));
+  return hextets.length === 8 && hextets.every((h) => Number.isInteger(h) && h >= 0 && h <= 0xffff)
+    ? hextets
+    : null;
+}
+
+/**
+ * The key a client is counted under (#886). IPv6 addresses are reduced to
+ * their `prefixLength`-bit network, written as `<network>/<prefixLength>`.
+ * IPv4 addresses, IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) and anything
+ * that is not a parseable IPv6 address are returned unchanged.
+ */
+export function rateLimitClientKey(ip: string, prefixLength = DEFAULT_IPV6_PREFIX_LENGTH): string {
+  if (!isIPv6(ip)) return ip;
+  const hextets = ipv6Hextets(ip.split("%")[0]);
+  if (!hextets) return ip;
+  const mapped = hextets.slice(0, 5).every((h) => h === 0) && hextets[5] === 0xffff;
+  if (mapped) return ip;
+  const bits = Math.min(128, Math.max(0, Math.trunc(prefixLength)));
+  const masked = hextets.map((h, i) => {
+    const keep = Math.min(16, Math.max(0, bits - i * 16));
+    return keep === 0 ? 0 : h & (0xffff << (16 - keep)) & 0xffff;
+  });
+  return `${masked.map((h) => h.toString(16)).join(":")}/${bits}`;
 }
 
 interface ClientWindow {
@@ -189,19 +238,52 @@ export function createRateLimiterHook(config: RateLimiterConfig) {
     const limits = config.groups[group];
     const clientState = getOrCreateClientState(
       clientStates,
-      request.ip,
+      rateLimitClientKey(request.ip, config.ipv6PrefixLength ?? DEFAULT_IPV6_PREFIX_LENGTH),
       config.maxTrackedClients,
       now,
     );
     const window = getOrResetWindow(clientState, group, limits, now);
 
+    // Get or initialize client state
+    let clientState = clientStates.get(request.ip);
+    if (!clientState) {
+      // Evict the least recently used client if we've hit the tracking limit.
+      // Map iteration order is maintained as an LRU queue, so this is O(1).
+      if (clientStates.size >= config.maxTrackedClients) {
+        const leastRecentlyUsedIp = clientStates.keys().next().value;
+        if (leastRecentlyUsedIp !== undefined) {
+          clientStates.delete(leastRecentlyUsedIp);
+        }
+      }
+      clientState = new Map();
+      clientStates.set(request.ip, clientState);
+    } else {
+      // Refresh the client's position on every request, including rejected
+      // requests, so active clients are not evicted ahead of idle clients.
+      clientStates.delete(request.ip);
+      clientStates.set(request.ip, clientState);
+    }
+
+    // Get or initialize the window for this group
+    let window = clientState.get(group);
+    if (!window || window.resetAt <= now) {
+      window = { requests: 0, resetAt: now + limits.windowMs };
+      clientState.set(group, window);
+    }
+
+    // Check if limit is exceeded
     if (window.requests >= limits.max) {
       const retryAfter = Math.max(1, Math.ceil((window.resetAt - now) / 1000));
-      void reply.header("Retry-After", String(retryAfter));
-      sendError(reply, request, 429, errorCodeForStatus(429), "rate limit exceeded", {
-        group,
-      });
-      return;
+      rateLimitedTotal.inc({ group });
+      return reply
+        .header("Retry-After", String(retryAfter))
+        .status(429)
+        .send({
+          code: errorCodeForStatus(429),
+          error: "rate limit exceeded",
+          group,
+          requestId: request.id,
+        });
     }
 
     window.requests += 1;

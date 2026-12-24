@@ -14,6 +14,30 @@ export function createRpcServer(config: Config): rpc.Server {
   });
 }
 
+// Creates an array of RPC servers: primary (rpcUrl) followed by fallbacks.
+// Each server is configured with the appropriate HTTP allow setting.
+export function createRpcServers(config: Config): rpc.Server[] {
+  const servers: rpc.Server[] = [];
+  
+  // Add primary endpoint
+  servers.push(
+    new rpc.Server(config.rpcUrl, {
+      allowHttp: config.rpcUrl.startsWith("http://") && isLocalUrl(config.rpcUrl),
+    })
+  );
+  
+  // Add fallback endpoints
+  for (const url of config.fallbackRpcUrls) {
+    servers.push(
+      new rpc.Server(url, {
+        allowHttp: url.startsWith("http://") && isLocalUrl(url),
+      })
+    );
+  }
+  
+  return servers;
+}
+
 // Fail before serving requests when the configured RPC endpoint cannot be
 // reached, rather than letting the indexer retry an invalid endpoint forever.
 export async function verifyRpcEndpoint(server: rpc.Server, rpcUrl: string): Promise<void> {

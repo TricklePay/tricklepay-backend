@@ -20,6 +20,7 @@ The architecture overview is listed first; the remaining documents are listed al
 
 - [architecture.md](architecture.md): Overview of how the poller, the `Stream` and `IndexedEvent` tables, the in-process event bus, and the HTTP routes fit together, with links to the detailed guides.
 - [adding-metrics.md](adding-metrics.md): Guide to registering a new Prometheus metric (`Counter`, `Gauge`, or `Histogram`) and exposing it from `/metrics`.
+- [alerting.md](alerting.md): Example Prometheus alert rules for indexer lag, consecutive failures, poll errors, a stale poll and rate limiting, with threshold rationale and runbook links.
 - [api-error-codes.md](api-error-codes.md): Reference for the stable, machine-readable error codes returned in API failures, their response shape, and the log redaction behaviour that prevents sensitive information from reaching clients.
 - [api-versioning.md](api-versioning.md): Stability guarantees, versioning policy, and change-management rules for the HTTP API.
 - [backfill-duration.md](backfill-duration.md): Explains what determines how long an indexer backfill takes, how to estimate remaining progress, and the metric that shows it.
@@ -27,6 +28,7 @@ The architecture overview is listed first; the remaining documents are listed al
 - [CONFIGURATION.md](CONFIGURATION.md): How configuration is loaded from the process environment and the optional `.env` file, which of the two wins when they disagree, and the variables that are read outside `loadConfig()`.
 - [contract-event-changes.md](contract-event-changes.md): Guide to adding or changing a contract event in the backend indexer, covering the decoder, apply, schema, fixtures and docs steps, and why unknown events are skipped silently.
 - [container-image.md](container-image.md): What the two-stage Dockerfile builds, what the runtime image contains, and how the container starts; the base image tag policy; the CI build, health check and vulnerability scan; SBOMs; and the images published to GHCR on release tags.
+- [connection-pool.md](connection-pool.md): Database connection pool sizing, startup configuration, and Prisma/PostgreSQL pool behavior.
 - [csv-export-design.md](csv-export-design.md): Design specification for CSV export support on `GET /streams` via `Accept: text/csv` header, covering RFC 4180 compliance, field formatting, content negotiation, and spreadsheet compatibility.
 - [cursor-compatibility.md](cursor-compatibility.md): Why `nextCursor` is opaque, what clients may rely on, how long cursors stay usable, and what an invalid or pre-upgrade cursor returns.
 - [DATABASE.md](DATABASE.md): Supported PostgreSQL versions and compatibility requirements; this is about the database server, whereas [database-schema.md](database-schema.md) documents the tables the application creates.

@@ -51,6 +51,7 @@ model Stream {
   @@index([reference])
   @@index([createdLedger, streamId(sort: Desc)])
   @@index([startTime, streamId(sort: Desc)])
+  @@index([endTime, streamId(sort: Desc)])
 }
 
 // Append-only audit log of all decoded contract events (created, withdrawn, cancelled)
@@ -92,6 +93,8 @@ model IndexedEvent {
 
   @@index([streamId, ledger])
   @@index([ledger])
+  @@index([sender, eventId(sort: Desc)])
+  @@index([recipient, eventId(sort: Desc)])
 }
 
 // An event that the indexer failed to apply. Recorded so that an operator can
@@ -138,4 +141,15 @@ model IndexerState {
   // Opaque RPC paging cursor (in `TOID-index` format) to resume fetching events from.
   cursor      String?
   updatedAt   DateTime @updatedAt
+}
+
+// Distributed locks for background jobs running across multiple instances.
+// Each job type (e.g. "prune") gets one lock entry. A lock expires after a TTL
+// if the holder crashes without releasing it, allowing another instance to steal it.
+model JobLock {
+  // Name of the locked job (e.g., "prune"). Each instance holds at most one lock per name.
+  name      String   @id
+  // Timestamp after which another instance can acquire this lock. Used to detect crashes.
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 }

@@ -311,7 +311,19 @@ export const pagesFetched = new Counter(
 export const rpcErrors = new Counter(
   "tricklepay_rpc_errors",
   "Total Soroban RPC calls that resulted in an error.",
-  ["operation"],
+  ["operation", "endpoint"],
+);
+
+/** Index of the currently active RPC endpoint (0=primary, 1+=fallback). */
+export const indexerActiveRpcEndpoint = new Gauge(
+  "tricklepay_indexer_active_rpc_endpoint",
+  "Index of the currently active RPC endpoint (0=primary, 1+=fallback).",
+);
+
+/** Total switchovers to a fallback RPC endpoint due to repeated failures. */
+export const indexerRpcSwitchoverCount = new Counter(
+  "tricklepay_indexer_rpc_switchover_total",
+  "Total switchovers to a fallback RPC endpoint due to repeated failures.",
 );
 
 /** Total poll loop iterations that raised an unhandled error. */
@@ -399,4 +411,11 @@ export const httpRequestsTotal = new Counter(
   "tricklepay_http_requests_total",
   "Total HTTP requests handled.",
   ["method", "route", "status"],
+);
+
+/** Total requests rejected by the rate limiter, by bounded route group. */
+export const rateLimitedTotal = new Counter(
+  "tricklepay_rate_limited_total",
+  "Total requests rejected by the rate limiter, by route group.",
+  ["group"],
 );

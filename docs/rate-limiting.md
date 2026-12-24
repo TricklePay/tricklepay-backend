@@ -108,6 +108,36 @@ RATE_LIMIT_ALLOWLIST=10.0.0.1,10.0.0.2,192.168.1.0/24
 
 Allowlisted addresses bypass all rate limit checks.
 
+### IPv6 clients are counted per prefix
+
+A single IPv6 subscriber usually controls a whole `/64` (18 quintillion
+addresses) and can send every request from a different one. If the limiter
+counted each IPv6 address separately, such a client would never reach a limit.
+
+The limiter therefore counts IPv6 clients by their network prefix:
+
+- An IPv6 address is reduced to its first `RATE_LIMIT_IPV6_PREFIX` bits
+  (default `64`), and every address in that network shares one set of buckets.
+  `2001:db8:1:2::10` and `2001:db8:1:2:ffff::1` are the same client;
+  `2001:db8:1:3::10` is a different one.
+- IPv4 addresses are counted per address, as before.
+- IPv4-mapped IPv6 addresses (`::ffff:203.0.113.7`, which is how a dual-stack
+  listener can report an IPv4 client) are counted per address too, so an IPv4
+  client is never grouped with others.
+
+```bash
+# Count IPv6 clients per /56 instead (a common allocation for home networks).
+RATE_LIMIT_IPV6_PREFIX=56
+```
+
+The value must be between `1` and `128`; anything else fails startup. A smaller
+prefix groups more addresses together (stricter, but more likely to put
+unrelated users behind one budget); `128` restores per-address counting.
+
+The allowlist is still matched against the full client address, and behind a
+reverse proxy the client address is the one resolved through
+`TRUSTED_PROXIES`, so configure that first.
+
 ## Rate Limit Response
 
 When a rate limit is exceeded, the API returns:

@@ -23,6 +23,11 @@ The only supported operations are:
 2. Send it unchanged as the `cursor` query parameter on the next request.
 3. Stop when `nextCursor` is absent.
 
+When another page follows, the response also includes an RFC 8288 `Link` header
+with `rel="next"`. The link preserves the original query parameters and replaces
+the paging cursor with `nextCursor`. Browsers may expose this header when CORS
+is allowed.
+
 ## Lifetime and scope
 
 - **No timer-based expiry.** A cursor does not stop working after a fixed

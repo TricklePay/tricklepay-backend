@@ -75,6 +75,7 @@ describe("shared schema ids", () => {
   it("names the token total as total streamed", () => {
     expect(schemaModule.tokenSummarySchema.required).toContain("totalStreamed");
     expect(schemaModule.tokenSummarySchema.properties.totalAmount.deprecated).toBe(true);
+    expect(schemaModule.tokenSummarySchema.properties.total.deprecated).toBe(true);
   });
 
   it("finds the exported *_SCHEMA_ID constants", () => {

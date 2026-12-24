@@ -22,6 +22,7 @@ const CONFIG: Config = {
   maxPagesPerTick: 1000,
   lagWarnLedgers: 1000,
   summaryCacheTtlMs: 2000,
+  tokenListCacheTtlMs: 2000,
   bodyLimit: 1048576,
   queryStringLimit: 2048,
   compressionThresholdBytes: 1024,
@@ -62,6 +63,7 @@ const EXPECTED_FIELDS = [
   "rateLimitAllowlist",
   "rateLimitDetailMax",
   "rateLimitDetailWindowMs",
+  "rateLimitIpv6Prefix",
   "rateLimitListMax",
   "rateLimitListWindowMs",
   "rateLimitMax",
@@ -76,6 +78,7 @@ const EXPECTED_FIELDS = [
   "rpcUrl",
   "startLedger",
   "summaryCacheTtlMs",
+  "tokenListCacheTtlMs",
   "trustedProxies",
 ];
 

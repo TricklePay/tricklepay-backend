@@ -284,14 +284,14 @@ header there rather than appending to it.
 | `GET` | `/health` | Liveness check. Returns 200 with the service version; performs no database read. |
 | `GET` | `/ready` | Readiness check. Verifies database connectivity and that the indexer has made progress — its stored `lastLedger` must be greater than 0, meaning a ledger has been processed (no event needs to have been applied). Returns 503 with a `Retry-After` header when the database is unavailable or the indexer has not yet processed a ledger. |
 | `GET` | `/status` | Indexer progress against the chain. Response includes `Cache-Control: no-store` to prevent stale lag readings. |
-| `GET` | `/streams` | List streams. Query params: `sender`, `recipient`, `token`, `status`, `minAmount`, `maxAmount`, `limit`, `offset`, `includeTotal`, `cancelled`, `cursor` — see [Filter parameters](#filter-parameters). Address filters accept lowercase and padded spellings and are normalized before matching. `total` is only included when `includeTotal=true`; `cancelled` filters by cancellation status when given, and is omitted to return both. Repeating a parameter is rejected with `400` — see [Query parameters](#query-parameters). |
+| `GET` | `/streams` | List streams. Query params: `sender`, `recipient`, `token`, `status`, `minAmount`, `maxAmount`, `limit`, `offset`, `includeTotal`, `cancelled`, `cursor` — see [Filter parameters](#filter-parameters). Address filters accept lowercase and padded spellings and are normalized before matching. `total` is only included when `includeTotal=true`, with `X-Total-Count` set to the same value; paginated responses include RFC 8288 `Link` headers for next/previous pages. `cancelled` filters by cancellation status when given, and is omitted to return both. Repeating a parameter is rejected with `400` — see [Query parameters](#query-parameters). |
 | `GET` | `/streams/summary` | Aggregate counts and exact total amounts per status (`pending`, `streaming`, `completed`, `cancelled`). Useful for dashboard overview displays without fetching individual streams. The response is cached in-process for the window set by `STREAM_SUMMARY_CACHE_TTL_MS` (2 seconds by default) — see [Stream Summary Endpoint](#stream-summary-endpoint) for the cache headers. |
 | `GET` | `/streams/{id}` | A single stream by id. Also available as `HEAD`. Optional `?at=<unix seconds>` to compute derived figures at a specific point in time instead of now. Accepts 0 to uint64 max. Responds `304` to a matching `If-None-Match`. |
 | `GET` | `/streams/{id}/events` | A single stream's indexed event history, in ascending chain order. Optional `kind` filter (`created`, `withdrawn`, `cancelled`, `topped_up`, `recipient_transferred`). Optional `fromLedger` / `toLedger` (inclusive, `fromLedger` must not exceed `toLedger`) return only events in a ledger range, so a client that already has events up to a ledger can fetch just the newer ones; they combine with `kind`, `cumulative` and pagination. Paginated with `limit` (default 50, max 100) and `cursor`; when more events exist the `X-Next-Cursor` response header holds the cursor for the next page. `cumulative=true` totals stay correct across pages. |
 | `GET` | `/streams/{id}/schedule` | Evenly spaced vesting curve points for charting, with the cliff step included. Optional `?points=<2–100>` (default 50). May return fewer points than requested for very short streams (zero-duration). Responds `304` to a matching `If-None-Match`. |
 | `GET` | `/streams/{id}/updates` | Server-Sent Events stream (`text/event-stream`) emitting `update` events with the stream view after withdrawals and cancellations. |
 | `GET` | `/accounts/{address}/summary` | Incoming and outgoing stream counts and amount totals for a single Stellar address. |
-| `GET` | `/tokens` | Each distinct streamed token, with its stream count and total streamed amount, ordered by token address. Paginated with `limit` (default 50, max 100) and `cursor`; the response is `{ tokens, limit, nextCursor }`, and `nextCursor` is omitted on the last page. |
+| `GET` | `/tokens` | Each distinct streamed token, with its stream count and total streamed amount, ordered by token address. Optional `sender` or `recipient` query parameters narrow the aggregation. Paginated with `limit` (default 50, max 100) and `cursor`; the response is `{ tokens, limit, nextCursor }`, and `nextCursor` is omitted on the last page. Each page is cached in-process for `TOKEN_LIST_CACHE_TTL_MS` and invalidated when the indexer applies a stream event. |
 | `GET` | `/metrics` | Prometheus metrics. Optional bearer authentication via `METRICS_TOKEN`. |
 | `POST` | `/admin/replay` | Trigger failed event replay (admin). Requires bearer authentication via `ADMIN_TOKEN`. Only registered when `ADMIN_TOKEN` is set. See [docs/event-replay.md](docs/event-replay.md#admin-api-endpoint). |
 
@@ -1141,6 +1141,8 @@ tricklepay_indexer_poll_last_success_timestamp_seconds < time() - 300
 sum(rate(tricklepay_http_requests_total{status=~"5.."}[5m])) / sum(rate(tricklepay_http_requests_total[5m]))
 ```
 
+Ready-to-use Prometheus alert rules with threshold explanations and runbook links are in [docs/alerting.md](docs/alerting.md).
+
 ## Running locally
 
 Requires **Node.js 20.12 or later**, Docker, and the deployed contract id. The minimum is Node 20.12 because the service uses the built-in `node:` protocol imports and native fetch, which are only fully stable from that release onward — older versions will fail at install or startup. The `engines.node` field in [package.json](package.json) encodes this requirement (`>=20.12`), and the repository also includes a `.nvmrc` pinned to `20.12.0` so `nvm use` drops you onto the right version automatically. Production runs on a newer Node than this floor; see [docs/node-version-policy.md](docs/node-version-policy.md) for the minimum, tested, and production versions and why they differ.
@@ -1467,6 +1469,7 @@ current template — copy it and fill in the required values.
 | `RATE_LIMIT_UPDATES_MAX` | No | `10` | Maximum connection attempts per client IP per window for stream update subscriptions (`GET /v1/streams/:id/updates`). Must be greater than zero. |
 | `RATE_LIMIT_UPDATES_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for stream update subscriptions. Must be greater than zero. |
 | `RATE_LIMIT_ALLOWLIST` | No | - | Client addresses that bypass the rate limiter entirely (never counted, never sent a `429`). Comma-separated list of IPv4/IPv6 addresses or IPv4 CIDR blocks, e.g. `10.0.0.5,10.0.1.0/24,::1`; whitespace around entries is ignored. IPv6 CIDR blocks are not supported, and an invalid entry or a prefix outside `0`–`32` fails startup. Matched against the resolved client address, so behind a proxy it only works together with `TRUSTED_PROXIES`. Unset or empty exempts no one. See [docs/rate-limiting.md](docs/rate-limiting.md). |
+| `RATE_LIMIT_IPV6_PREFIX` | No | `64` | Number of leading bits of an IPv6 client address that form its rate-limit key, so every address in one `/64` (by default) shares one budget. IPv4 and IPv4-mapped IPv6 addresses are limited per address. Must be between `1` and `128`. See [docs/rate-limiting.md](docs/rate-limiting.md). |
 | `TRUSTED_PROXIES` | No | - | Comma-separated list of trusted reverse-proxy addresses or IPv4 CIDR blocks. Forwarded headers are ignored when unset. |
 | `READINESS_RETRY_AFTER_SECONDS` | No | `5` | Seconds advertised in the `Retry-After` header when `GET /ready` returns 503, so orchestrators and load balancers know when to probe again. |
 | `READY_MAX_STALENESS_MS` | No | `0` | Maximum age in milliseconds of the indexer position before `GET /ready` returns 503 with `indexer position is stale`. When positive, also controls the threshold for the `X-Data-Stale` header on data routes. `0` disables both checks. |
@@ -1476,6 +1479,7 @@ current template — copy it and fill in the required values.
 | `INDEXER_MAX_PAGES_PER_TICK` | No | `1000` | Maximum number of event pages fetched per poll tick. |
 | `INDEXER_LAG_WARN_LEDGERS` | No | `1000` | Log a warning when the indexer falls more than this many ledgers behind the chain head. Logged once when the lag crosses the threshold and once when it recovers, not on every tick. `0` disables the warning. |
 | `STREAM_SUMMARY_CACHE_TTL_MS` | No | `2000` | Summary endpoint cache window in milliseconds. Set to `0` to disable caching. |
+| `TOKEN_LIST_CACHE_TTL_MS` | No | `2000` | Token-list aggregation cache window in milliseconds. Set to `0` to disable caching and invalidate in-process cache entries after stream events. |
 
 ### Switching to a different contract
 
@@ -1591,7 +1595,7 @@ is preserved.
 
 **One origin only:** the setting does not accept a comma-separated list, a wildcard, or a regular expression. If you need to allow several origins, put a reverse proxy in front of the service and handle the CORS logic there.
 
-**What browsers can read:** when an origin is allowed, `@fastify/cors` sets `Access-Control-Allow-Origin` to the matched origin. Custom response headers `X-Indexer-Lag-Ledgers` and `X-Data-Stale` are explicitly exposed through `Access-Control-Expose-Headers`, so browser JavaScript can read them. Other custom headers such as `ETag` and `x-request-id` are **not** exposed and cannot be read from browser JavaScript. The [CORS-safelisted response headers](https://developer.mozilla.org/en-US/docs/Glossary/CORS-safelisted_response_header) (`Cache-Control`, `Content-Language`, `Content-Length`, `Content-Type`, `Expires`, `Last-Modified`, `Pragma`) are always accessible.
+**What browsers can read:** when an origin is allowed, `@fastify/cors` sets `Access-Control-Allow-Origin` to the matched origin. Custom response headers including `ETag`, `Link`, `X-Total-Count`, `X-Request-Id`, `X-Indexer-Lag-Ledgers`, and `X-Data-Stale` are explicitly exposed through `Access-Control-Expose-Headers`, so browser JavaScript can read them. The [CORS-safelisted response headers](https://developer.mozilla.org/en-US/docs/Glossary/CORS-safelisted_response_header) (`Cache-Control`, `Content-Language`, `Content-Length`, `Content-Type`, `Expires`, `Last-Modified`, `Pragma`) are always accessible.
 
 **Preflight requests:** browsers send an `OPTIONS` preflight before cross-origin requests that use non-simple methods or headers. The plugin answers these with `204 No Content` and the appropriate `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers` headers.
 
@@ -1714,6 +1718,9 @@ Poll throughput can be graphed with:
 ```promql
 rate(tricklepay_indexer_poll_success_total[5m])
 ```
+
+Example alert rules for lag, consecutive failures, poll errors, a stale poll
+and rate limiting are in [docs/alerting.md](docs/alerting.md).
 
 
 ## Deployment

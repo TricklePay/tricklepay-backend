@@ -57,11 +57,17 @@ export function registerStreamEventsRoute(app: FastifyInstance): void {
             kind: {
               type: "string",
               enum: ["created", "withdrawn", "cancelled", "topped_up", "recipient_transferred"],
-              description: "Filter events by kind.",
+              description:
+                "Return only events of this kind; any other value returns 400. Applied in the database, " +
+                "before the running total of cumulative=true is computed.",
             },
             cumulative: {
               type: "boolean",
-              description: "Include running withdrawal totals per event. Computed server-side.",
+              description:
+                "When true, every event also carries cumulativeWithdrawn: the amount withdrawn from the stream " +
+                "up to and including that event, computed by the database over the whole history (so later pages " +
+                "keep the correct total). Combined with kind, only events of that kind are summed: " +
+                "kind=withdrawn gives the same totals, any other kind gives 0. Default false.",
             },
             fromLedger: {
               type: "integer",

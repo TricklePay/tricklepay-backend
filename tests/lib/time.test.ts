@@ -14,10 +14,14 @@ describe("toUnixSeconds", () => {
     expect(result).toBe(1767225600n);
   });
 
-  it("returns NaN for unparseable timestamp strings", () => {
+  it("returns null for unparseable timestamp strings", () => {
     const result = toUnixSeconds("not-a-date");
-    expect(typeof result).toBe("number");
-    expect(Number.isNaN(result)).toBe(true);
+    expect(result).toBeNull();
+  });
+
+  it("returns null for invalid Date instances", () => {
+    const result = toUnixSeconds(new Date("not-a-date"));
+    expect(result).toBeNull();
   });
 
   it("accepts a Date object", () => {
@@ -30,6 +34,11 @@ describe("toUnixSeconds", () => {
     const ms = 1767225600000;
     const result = toUnixSeconds(ms);
     expect(result).toBe(1767225600n);
+  });
+
+  it("returns null for non-finite numeric timestamps", () => {
+    expect(toUnixSeconds(Number.NaN)).toBeNull();
+    expect(toUnixSeconds(Number.POSITIVE_INFINITY)).toBeNull();
   });
 });
 
