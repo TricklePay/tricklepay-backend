@@ -47,10 +47,19 @@ export interface IndexedEventPage {
   after?: string;
 }
 
+// Inclusive ledger bounds for an event history query. Either bound may be
+// omitted. Applied after running totals are computed, so cumulative figures
+// still cover the whole history.
+export interface LedgerRange {
+  fromLedger?: number;
+  toLedger?: number;
+}
+
 export async function listIndexedEvents(
   streamId: bigint,
   kind?: IndexedEventKind,
   page?: IndexedEventPage,
+  ledgers?: LedgerRange,
 ): Promise<IndexedEventRecord[]> {
   return measureRepositoryCall("listIndexedEvents", async () => {
   const where: Prisma.IndexedEventWhereInput = {
@@ -61,6 +70,12 @@ export async function listIndexedEvents(
   }
   if (page?.after !== undefined) {
     where.eventId = { gt: page.after };
+  }
+  if (ledgers?.fromLedger !== undefined || ledgers?.toLedger !== undefined) {
+    where.ledger = {
+      ...(ledgers.fromLedger !== undefined ? { gte: ledgers.fromLedger } : {}),
+      ...(ledgers.toLedger !== undefined ? { lte: ledgers.toLedger } : {}),
+    };
   }
   const rows = await withQueryTimeout(
     prisma.indexedEvent.findMany({
@@ -80,6 +95,7 @@ export async function listIndexedEventsWithCumulative(
   streamId: bigint,
   kind?: IndexedEventKind,
   page?: IndexedEventPage,
+  ledgers?: LedgerRange,
 ): Promise<(IndexedEventRecord & { cumulativeWithdrawn: DecimalField | null })[]> {
   const streamIdStr = streamId.toString();
   const kindFilter = kind !== undefined ? `AND kind = '${kind}'` : "";
@@ -87,7 +103,8 @@ export async function listIndexedEventsWithCumulative(
   // Use a window function to compute running withdrawal totals in order.
   // Only withdrawal events carry an amount; other events get null.
   // The totals are computed over the whole history first and the page is cut
-  // afterwards, so a later page still carries the correct running total.
+  // afterwards, so a later page still carries the correct running total. The
+  // ledger range is applied the same way, after the totals.
   const query = `
     WITH history AS (
     SELECT 
@@ -115,11 +132,18 @@ export async function listIndexedEventsWithCumulative(
     )
     SELECT * FROM history
     WHERE ($2::text IS NULL OR "eventId" > $2::text)
+      AND ($3::int IS NULL OR "ledger" >= $3::int)
+      AND ($4::int IS NULL OR "ledger" <= $4::int)
     ORDER BY "eventId" ASC
-    ${page ? "LIMIT $3" : ""}
+    ${page ? "LIMIT $5" : ""}
   `;
 
-  const params: unknown[] = [streamIdStr, page?.after ?? null];
+  const params: unknown[] = [
+    streamIdStr,
+    page?.after ?? null,
+    ledgers?.fromLedger ?? null,
+    ledgers?.toLedger ?? null,
+  ];
   if (page) params.push(page.limit);
   const rows = await withQueryTimeout(
     prisma.$queryRawUnsafe(query, ...params),

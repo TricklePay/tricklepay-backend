@@ -1,3 +1,5 @@
+import type { ApplyOutcome } from "./indexer/apply.js";
+
 // Registry design notes:
 //
 // Metrics are registered by constructing one of the exported Counter, Gauge,
@@ -261,10 +263,35 @@ function escapeLabel(value: string): string {
 
 // Indexer -------------------------------------------------------------------
 
-/** Total contract events decoded and applied to the database, by kind. */
+/**
+ * Every value the `outcome` label of `eventsApplied` can take: what applying
+ * an event did to the stored mirror. `duplicate` and `reconciled` rising is the
+ * signal that the indexer or the chain data is misbehaving. The type check
+ * below keeps this list in step with the apply step's `ApplyOutcome`.
+ */
+export const EVENT_APPLY_OUTCOMES = ["applied", "duplicate", "reconciled", "missing", "stale"] as const;
+
+export type EventApplyOutcomeLabel = (typeof EVENT_APPLY_OUTCOMES)[number] | "unknown";
+
+// Fails to compile if ApplyOutcome gains a value this list does not have.
+type UnlistedApplyOutcome = Exclude<ApplyOutcome, (typeof EVENT_APPLY_OUTCOMES)[number]>;
+const applyOutcomesAreListed: [UnlistedApplyOutcome] extends [never] ? true : never = true;
+void applyOutcomesAreListed;
+
+/**
+ * Maps an apply result to its `outcome` label value. Anything outside the known
+ * set is counted as `unknown`, so the label's cardinality stays bounded.
+ */
+export function applyOutcomeLabel(outcome: unknown): EventApplyOutcomeLabel {
+  return (EVENT_APPLY_OUTCOMES as readonly unknown[]).includes(outcome)
+    ? (outcome as EventApplyOutcomeLabel)
+    : "unknown";
+}
+
+/** Total contract events decoded and applied to the database, by kind and apply outcome. */
 export const eventsApplied = new Counter(
   "tricklepay_indexer_events_applied",
-  "Total contract events applied to the database, by kind and outcome.",
+  "Total contract events applied to the database, by kind and outcome (applied, duplicate, reconciled, missing, stale).",
   ["kind", "outcome"],
 );
 

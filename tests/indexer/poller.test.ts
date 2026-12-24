@@ -5,7 +5,7 @@ import pino from "pino";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Config } from "../../src/config.js";
-import { rpcErrors } from "../../src/metrics.js";
+import { renderMetrics, rpcErrors } from "../../src/metrics.js";
 
 import capture from "../fixtures/get-events.json" with { type: "json" };
 
@@ -141,6 +141,28 @@ describe("Poller", () => {
       cursor: CURSOR,
     });
     expect(failedEvents.refreshFailedEventBacklog).toHaveBeenCalled();
+  });
+
+  it("labels applied events by apply outcome, with a bounded fallback", async () => {
+    chain.getContractEvents.mockResolvedValue(pageOf(captured.events));
+    indexer.applyEvent
+      .mockResolvedValueOnce("duplicate")
+      .mockResolvedValueOnce("reconciled")
+      .mockResolvedValueOnce("missing")
+      .mockResolvedValueOnce("not-an-outcome")
+      .mockResolvedValue("applied");
+
+    await pollOnce({ startLedger: 56000000 });
+
+    const samples = renderMetrics()
+      .split("\n")
+      .filter((line) => line.startsWith("tricklepay_indexer_events_applied_total{"));
+    const outcomes = new Set(samples.map((line) => /outcome="([^"]*)"/.exec(line)?.[1]));
+    for (const outcome of ["duplicate", "reconciled", "missing", "unknown", "applied"]) {
+      expect(outcomes).toContain(outcome);
+    }
+    expect(outcomes).not.toContain("not-an-outcome");
+    expect(samples.every((line) => /kind="[a-z_]+"/.test(line))).toBe(true);
   });
 
   it("does not credit itself for events it could not decode", async () => {

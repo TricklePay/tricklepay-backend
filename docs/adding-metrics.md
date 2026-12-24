@@ -44,15 +44,39 @@ All metric names MUST follow these rules:
 
 Labels allow a single metric to be split into multiple time series. For example, `tricklepay_indexer_events_applied`, has labels `kind` and `outcome` so you can query by event type.
 
+### Example: `tricklepay_indexer_events_applied`
+
+The poller increments this counter once per event it applies, with two labels:
+
+| Label | Values | Meaning |
+|-------|--------|---------|
+| `kind` | `created`, `withdrawn`, `cancelled`, `topped_up`, `recipient_transferred` | The contract event type. |
+| `outcome` | `applied` | The event's data was written to the stream mirror. |
+| | `duplicate` | The event had already been applied; nothing changed. |
+| | `reconciled` | The event's own data could not be used, so full contract state was read instead. |
+| | `missing` | The stream is neither stored nor on chain, so there was nothing to write. |
+| | `stale` | The mirror already includes a newer event for the stream. |
+| | `unknown` | Fallback for a result outside the set above; it should stay at zero. |
+
+The outcome values are listed once, in `EVENT_APPLY_OUTCOMES` in `src/metrics.ts`, and
+`applyOutcomeLabel` maps anything else to `unknown`, so the label can never take an
+unbounded value. A type check fails the build if the apply step gains an outcome
+that is not in the list. A rising share of `duplicate` or `reconciled` is the signal
+that the indexer or the chain data is misbehaving, for example:
+
+```promql
+sum by (outcome) (rate(tricklepay_indexer_events_applied_total[5m]))
+```
+
 ### Bounded vs. Unbounded Labels
 
 **Critical rule:** Label values MUST come from a **small, fixed set** of possibilities. Unbounded label values will **crash your metrics backend**.
 
 #### ✅ Bounded (safe)
 
-- `kind`: `"created"`, `"withdrawn"`, `"cancelled"` (3 known event types)
+- `kind`: `"created"`, `"withdrawn"`, `"cancelled"`, `"topped_up"`, `"recipient_transferred"` (5 known event types)
 - `status`: `"r00"`, `"r04``, `"r04`` (HTTP status codes, bounded set)
-- `outcome`: `"applied"`, `"duplicate"`, `"reconciled"`, `"missing"` (4 enum values)
+- `outcome`: `"applied"`, `"duplicate"`, `"reconciled"`, `"missing"`, `"stale"`, plus `"unknown"` as a fallback (fixed set, see below)
 
 #### ❌ Unbounded (dangerous)
 

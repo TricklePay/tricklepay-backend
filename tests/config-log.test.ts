@@ -69,6 +69,8 @@ const EXPECTED_FIELDS = [
   "rateLimitMax",
   "rateLimitSummaryMax",
   "rateLimitSummaryWindowMs",
+  "rateLimitUpdatesMax",
+  "rateLimitUpdatesWindowMs",
   "rateLimitWindowMs",
   "readinessRetryAfterSeconds",
   "readyMaxStalenessMs",

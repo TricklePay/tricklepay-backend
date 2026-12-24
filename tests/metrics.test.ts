@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { Counter, Gauge, Histogram, registerMetric, renderMetrics } from "../src/metrics.js";
+import {
+  Counter,
+  EVENT_APPLY_OUTCOMES,
+  Gauge,
+  Histogram,
+  applyOutcomeLabel,
+  registerMetric,
+  renderMetrics,
+} from "../src/metrics.js";
 
 describe("Counter", () => {
   it("increments independently for different label sets", () => {
@@ -131,5 +139,13 @@ describe("Exposition format", () => {
     for (const line of lines) {
       expect(line).toMatch(/^[a-zA-Z_][a-zA-Z0-9_]*(?:\{[^}]*\})? [-+]?(?:\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\+Inf|-Inf|NaN)$/);
     }
+  });
+});
+
+describe("events applied outcome label", () => {
+  it("keeps the known apply outcomes and folds anything else into unknown", () => {
+    expect(EVENT_APPLY_OUTCOMES).toEqual(["applied", "duplicate", "reconciled", "missing", "stale"]);
+    for (const outcome of EVENT_APPLY_OUTCOMES) expect(applyOutcomeLabel(outcome)).toBe(outcome);
+    for (const odd of [undefined, null, "", "APPLIED", "failed", 42]) expect(applyOutcomeLabel(odd)).toBe("unknown");
   });
 });

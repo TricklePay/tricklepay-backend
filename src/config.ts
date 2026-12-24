@@ -153,6 +153,10 @@ export const DEFAULT_RATE_LIMIT_LIST_MAX = 50;
 export const DEFAULT_RATE_LIMIT_LIST_WINDOW_MS = 60_000;
 export const DEFAULT_RATE_LIMIT_SUMMARY_MAX = 20;
 export const DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS = 60_000;
+// Stream update subscriptions (SSE): each request opens a connection, so the
+// budget is small and separate from every other route.
+export const DEFAULT_RATE_LIMIT_UPDATES_MAX = 10;
+export const DEFAULT_RATE_LIMIT_UPDATES_WINDOW_MS = 60_000;
 
 export const DEFAULT_CONNECTION_TIMEOUT_MS = 10_000;
 export const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 72_000;
@@ -338,6 +342,8 @@ export interface Config {
   readonly rateLimitListWindowMs?: number;
   readonly rateLimitSummaryMax?: number;
   readonly rateLimitSummaryWindowMs?: number;
+  readonly rateLimitUpdatesMax?: number;
+  readonly rateLimitUpdatesWindowMs?: number;
   readonly readyMaxStalenessMs: number;
   readonly rateLimitAllowlist: readonly string[];
   // Leading bits of an IPv6 client address that form its rate-limit key (#886).
@@ -479,6 +485,14 @@ export function loadConfig(): Config {
       "RATE_LIMIT_SUMMARY_WINDOW_MS",
       DEFAULT_RATE_LIMIT_SUMMARY_WINDOW_MS,
     ),
+    rateLimitUpdatesMax: positiveIntegerSetting(
+      "RATE_LIMIT_UPDATES_MAX",
+      DEFAULT_RATE_LIMIT_UPDATES_MAX,
+    ),
+    rateLimitUpdatesWindowMs: positiveIntegerSetting(
+      "RATE_LIMIT_UPDATES_WINDOW_MS",
+      DEFAULT_RATE_LIMIT_UPDATES_WINDOW_MS,
+    ),
     // Staleness threshold for the /ready endpoint. 0 = disabled.
     readyMaxStalenessMs: integer("READY_MAX_STALENESS_MS", DEFAULT_READY_MAX_STALENESS_MS),
     // Addresses that bypass the rate limiter entirely (#allowlist).
@@ -584,6 +598,8 @@ export function describeConfig(config: Config): LoggedConfig {
     rateLimitListWindowMs: config.rateLimitListWindowMs,
     rateLimitSummaryMax: config.rateLimitSummaryMax,
     rateLimitSummaryWindowMs: config.rateLimitSummaryWindowMs,
+    rateLimitUpdatesMax: config.rateLimitUpdatesMax,
+    rateLimitUpdatesWindowMs: config.rateLimitUpdatesWindowMs,
     readyMaxStalenessMs: config.readyMaxStalenessMs,
     rateLimitAllowlist: config.rateLimitAllowlist,
     rateLimitIpv6Prefix: config.rateLimitIpv6Prefix,

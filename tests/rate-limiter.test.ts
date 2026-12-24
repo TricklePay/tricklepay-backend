@@ -62,4 +62,12 @@ describe("rate limiter client tracking", () => {
     expect(rejected.status).toHaveBeenCalledWith(429);
     expect(renderMetrics()).toMatch(/tricklepay_rate_limited_total\{group="summary"\} [1-9]\d*/);
   });
+
+  it("gives stream update subscriptions their own group with and without /v1", () => {
+    expect(classifyRoute("/streams/42/updates")).toBe("updates");
+    expect(classifyRoute("/v1/streams/42/updates")).toBe("updates");
+    expect(classifyRoute("/streams/abc/updates")).toBe("default");
+    expect(classifyRoute("/v1/streams/42/updates/extra")).toBe("default");
+    expect(classifyRoute("/v1/streams/42/events")).toBe("detail");
+  });
 });

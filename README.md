@@ -287,11 +287,11 @@ header there rather than appending to it.
 | `GET` | `/streams` | List streams. Query params: `sender`, `recipient`, `token`, `status`, `minAmount`, `maxAmount`, `limit`, `offset`, `includeTotal`, `cancelled`, `cursor` — see [Filter parameters](#filter-parameters). Address filters accept lowercase and padded spellings and are normalized before matching. `total` is only included when `includeTotal=true`, with `X-Total-Count` set to the same value; paginated responses include RFC 8288 `Link` headers for next/previous pages. `cancelled` filters by cancellation status when given, and is omitted to return both. Repeating a parameter is rejected with `400` — see [Query parameters](#query-parameters). |
 | `GET` | `/streams/summary` | Aggregate counts and exact total amounts per status (`pending`, `streaming`, `completed`, `cancelled`). Useful for dashboard overview displays without fetching individual streams. The response is cached in-process for the window set by `STREAM_SUMMARY_CACHE_TTL_MS` (2 seconds by default) — see [Stream Summary Endpoint](#stream-summary-endpoint) for the cache headers. |
 | `GET` | `/streams/{id}` | A single stream by id. Also available as `HEAD`. Optional `?at=<unix seconds>` to compute derived figures at a specific point in time instead of now. Accepts 0 to uint64 max. Responds `304` to a matching `If-None-Match`. |
-| `GET` | `/streams/{id}/events` | A single stream's indexed event history, in ascending chain order. Optional `kind` filter (`created`, `withdrawn`, `cancelled`, `topped_up`, `recipient_transferred`). Paginated with `limit` (default 50, max 100) and `cursor`; when more events exist the `X-Next-Cursor` response header holds the cursor for the next page. `cumulative=true` totals stay correct across pages. |
+| `GET` | `/streams/{id}/events` | A single stream's indexed event history, in ascending chain order. Optional `kind` filter (`created`, `withdrawn`, `cancelled`, `topped_up`, `recipient_transferred`). Optional `fromLedger` / `toLedger` (inclusive, `fromLedger` must not exceed `toLedger`) return only events in a ledger range, so a client that already has events up to a ledger can fetch just the newer ones; they combine with `kind`, `cumulative` and pagination. Paginated with `limit` (default 50, max 100) and `cursor`; when more events exist the `X-Next-Cursor` response header holds the cursor for the next page. `cumulative=true` totals stay correct across pages. |
 | `GET` | `/streams/{id}/schedule` | Evenly spaced vesting curve points for charting, with the cliff step included. Optional `?points=<2–100>` (default 50). May return fewer points than requested for very short streams (zero-duration). Responds `304` to a matching `If-None-Match`. |
 | `GET` | `/streams/{id}/updates` | Server-Sent Events stream (`text/event-stream`) emitting `update` events with the stream view after withdrawals and cancellations. |
 | `GET` | `/accounts/{address}/summary` | Incoming and outgoing stream counts and amount totals for a single Stellar address. |
-| `GET` | `/tokens` | Each distinct streamed token, with its stream count and total streamed amount. Optional `sender` or `recipient` query parameters narrow the aggregation. The result is cached in-process for `TOKEN_LIST_CACHE_TTL_MS` and invalidated when the indexer applies a stream event. |
+| `GET` | `/tokens` | Each distinct streamed token, with its stream count and total streamed amount, ordered by token address. Optional `sender` or `recipient` query parameters narrow the aggregation. Paginated with `limit` (default 50, max 100) and `cursor`; the response is `{ tokens, limit, nextCursor }`, and `nextCursor` is omitted on the last page. Each page is cached in-process for `TOKEN_LIST_CACHE_TTL_MS` and invalidated when the indexer applies a stream event. |
 | `GET` | `/metrics` | Prometheus metrics. Optional bearer authentication via `METRICS_TOKEN`. |
 | `POST` | `/admin/replay` | Trigger failed event replay (admin). Requires bearer authentication via `ADMIN_TOKEN`. Only registered when `ADMIN_TOKEN` is set. See [docs/event-replay.md](docs/event-replay.md#admin-api-endpoint). |
 
@@ -778,14 +778,22 @@ curl -s http://localhost:3000/accounts/GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHO
 curl -s http://localhost:3000/tokens | jq
 ```
 ```json
-[
-  {
-    "token": "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
-    "count": 12,
-    "totalStreamed": "1000000000000000"
-  }
-]
+{
+  "tokens": [
+    {
+      "token": "CBFS2HT4TIHTMWA5ZND6FEC27BRRA4V6JWOD7JIIDZVSPVAM7EJ2LZS7",
+      "count": 12,
+      "totalStreamed": "1000000000000000",
+      "totalAmount": "1000000000000000",
+      "total": "1000000000000000"
+    }
+  ],
+  "nextCursor": "eyJ0b2tlbiI6IkNCRlMySFQ0VElIVE1XQTVaTkQ2RkVDMjdCUlJBNFY2SldPRDdKSUlEWlZTUFZBTTdFSjJMWlM3In0",
+  "limit": 50
+}
 ```
+
+Pass `nextCursor` back as `cursor` to read the next page (`/tokens?cursor=...&limit=50`).
 
 For `/tokens`, use `totalStreamed`: it sums allocated amounts across active,
 completed, and cancelled streams, so it is not the amount still escrowed.
@@ -1458,6 +1466,8 @@ current template — copy it and fill in the required values.
 | `RATE_LIMIT_LIST_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for list endpoints. Must be greater than zero. |
 | `RATE_LIMIT_SUMMARY_MAX` | No | `20` | Maximum requests per client IP per window for summary endpoints (e.g., `GET /v1/streams/summary`). Must be greater than zero. |
 | `RATE_LIMIT_SUMMARY_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for summary endpoints. Must be greater than zero. |
+| `RATE_LIMIT_UPDATES_MAX` | No | `10` | Maximum connection attempts per client IP per window for stream update subscriptions (`GET /v1/streams/:id/updates`). Must be greater than zero. |
+| `RATE_LIMIT_UPDATES_WINDOW_MS` | No | `60000` | Length of the rate-limit window in milliseconds for stream update subscriptions. Must be greater than zero. |
 | `RATE_LIMIT_ALLOWLIST` | No | - | Client addresses that bypass the rate limiter entirely (never counted, never sent a `429`). Comma-separated list of IPv4/IPv6 addresses or IPv4 CIDR blocks, e.g. `10.0.0.5,10.0.1.0/24,::1`; whitespace around entries is ignored. IPv6 CIDR blocks are not supported, and an invalid entry or a prefix outside `0`–`32` fails startup. Matched against the resolved client address, so behind a proxy it only works together with `TRUSTED_PROXIES`. Unset or empty exempts no one. See [docs/rate-limiting.md](docs/rate-limiting.md). |
 | `RATE_LIMIT_IPV6_PREFIX` | No | `64` | Number of leading bits of an IPv6 client address that form its rate-limit key, so every address in one `/64` (by default) shares one budget. IPv4 and IPv4-mapped IPv6 addresses are limited per address. Must be between `1` and `128`. See [docs/rate-limiting.md](docs/rate-limiting.md). |
 | `TRUSTED_PROXIES` | No | - | Comma-separated list of trusted reverse-proxy addresses or IPv4 CIDR blocks. Forwarded headers are ignored when unset. |

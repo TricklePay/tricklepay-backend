@@ -478,9 +478,27 @@ export const tokenSummarySchema = {
 
 export const tokenListResponseSchema = {
   $id: TOKEN_LIST_RESPONSE_SCHEMA_ID,
-  type: "array",
-  description: "List of distinct tokens with their stream counts and total streamed amounts.",
-  items: { $ref: TOKEN_SUMMARY_SCHEMA_ID },
+  type: "object",
+  description:
+    "Paginated list of distinct tokens with their stream counts and total streamed amounts, " +
+    "ordered by token address. When more tokens exist, nextCursor holds the cursor for the next page.",
+  required: ["tokens", "limit"],
+  properties: {
+    tokens: {
+      type: "array",
+      items: { $ref: TOKEN_SUMMARY_SCHEMA_ID },
+      description: "The tokens on this page.",
+    },
+    nextCursor: {
+      type: "string",
+      description: "Opaque cursor for the next page. Omitted on the last page.",
+    },
+    limit: {
+      type: "integer",
+      description: "Maximum number of tokens returned on this page.",
+      examples: [50],
+    },
+  },
 } as const;
 
 // ---------------------------------------------------------------------------
